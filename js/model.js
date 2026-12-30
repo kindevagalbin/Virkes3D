@@ -10,6 +10,7 @@
  * bak EFTER rotation. Därför betyder y = 0 alltid "står på golvet".
  */
 
+// Nyckeln har kvar appens första namn så att redan sparade ritningar inte försvinner.
 export const STORAGE_KEY = "mobelritaren.projekt.v1";
 export const TYPES = { skiva: "Skivmaterial", regel: "Regel/Virke" };
 export const LIMITS = { dimMin: 1, dimMax: 10000, posMax: 20000, maxParts: 500 };

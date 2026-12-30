@@ -1,4 +1,4 @@
-# Möbelritaren
+# Virkes3D
 
 Rita möbler i 3D med verkliga mått i millimeter. Få kaplista, materialåtgång och en utskriftsvänlig ritning. Ren HTML, CSS och JavaScript utan byggsteg. Three.js ligger i `vendor/`, så inget hämtas från andra sidor.
 
@@ -18,7 +18,7 @@ Skapa ett tomt publikt repo på GitHub och kör i den här mappen:
 ```sh
 git init -b main
 git add .
-git commit -m "Möbelritaren"
+git commit -m "Virkes3D"
 git remote add origin https://github.com/kindevagalbin/Virkes3D.git
 git push -u origin main
 ```

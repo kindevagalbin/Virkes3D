@@ -151,4 +151,4 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "Escape") store.select(null);
 });
 
-window.mobelritaren = { store, scene }; // för felsökning och webbläsartester
+window.virkes3d = { store, scene }; // för felsökning och webbläsartester
