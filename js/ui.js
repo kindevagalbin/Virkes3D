@@ -1,6 +1,6 @@
 /** Paneler, formulär och flikar. Läser från och skriver till Store. */
 import {
-  TYPES, LIMITS, rotationMatrix,
+  TYPES, LIMITS, rotationMatrix, turn, levelCut, cutsFit, endName, CUT_MAX,
   parseNumber, formatInput, formatNumber as f, round,
 } from "./model.js";
 import { FINISHES, finishKey } from "./finishes.js";
@@ -164,8 +164,29 @@ function initEditForm(store) {
       key, buttons,
       node: el("div", { className: "row" }, el("span", {}, `Runt ${axis}`),
         el("div", { className: "button-row", role: "group", ariaLabel: `Rotation runt ${axis}` }, ...buttons)),
+      field: field(key, `Vinkel ${axis}`, { min: -360, max: 360, signed: true, unit: "°", getStep: () => 1 }),
     };
   });
+
+  // Kapvinklar: en grupp per ände. Rubriken följer hur delen ligger just nu.
+  const ends = [["A", -1], ["B", 1]].map(([letter, end]) => {
+    const heading = el("h4");
+    const cutField = (key, label) => field(key, label, { min: -CUT_MAX, max: CUT_MAX, signed: true, unit: "°", getStep: () => 1 });
+    const fields = [cutField(`cut${letter}W`, "Över bredden"), cutField(`cut${letter}T`, "Över tjockleken")];
+    const setCut = (w) => change((p) => { p[`cut${letter}W`] = w; p[`cut${letter}T`] = 0; });
+    const level = (kind) => {
+      const trial = { ...store.selected };
+      if (!levelCut(trial, end, kind)) return toast(`Det går inte att kapa ${kind} med delens lutning.`);
+      change((p) => levelCut(p, end, kind));
+    };
+    const chip = (text, onclick) => el("button", { type: "button", onclick }, text);
+    const node = el("div", { className: "cut-end", role: "group" }, heading,
+      el("div", { className: "chips" }, chip("Rakt", () => setCut(0)), chip("45°", () => setCut(45)),
+        chip("Vågrätt", () => level("vågrätt")), chip("Lodrätt", () => level("lodrätt"))),
+      ...fields.map((x) => x.node));
+    return { end, heading, fields, node };
+  });
+  const cutWarning = el("p", { className: "warning" }, "Kapen korsar varandra. Gör delen längre eller minska vinklarna.");
 
   const finish = el("select", { id: "del-yta" }, el("option", { value: "" }, "Som möbeln"),
     ...Object.entries(FINISHES).map(([value, x]) => el("option", { value }, x.label)));
@@ -178,7 +199,11 @@ function initEditForm(store) {
     presets, ...dims.map((x) => x.node),
     el("p", { className: "hint" }, "Snabbvalen är vanliga hyvlade mått. Mät ditt material och skriv in det verkliga måttet."),
     el("h3", {}, "Läge"),
-    orientation, ...rotations.map((r) => r.node),
+    orientation, ...rotations.flatMap((r) => [r.node, r.field.node]),
+    el("p", { className: "hint" }, "Z lutar delen i sidled, X lutar den framåt eller bakåt och Y vrider den på golvet."),
+    el("h3", {}, "Kapvinklar"),
+    ...ends.map((x) => x.node), cutWarning,
+    el("p", { className: "hint" }, "0° är ett rakt kap. Vågrätt och Lodrätt räknar ut vinkeln från delens lutning, tryck igen om du ändrar lutningen. ± vänder kapet. Längden mäts från spets till spets."),
     el("h3", {}, "Position"),
     ...position.map((x) => x.node),
     el("button", { type: "button", onclick: () => change((p) => (p.y = 0)) }, "Ställ på golvet (Y = 0)"),
@@ -214,9 +239,14 @@ function initEditForm(store) {
     [...orientation.children].forEach((b, i) =>
       b.setAttribute("aria-pressed", String(footprint(ORIENTATIONS[i][1]) === footprint(part))));
     for (const r of rotations) {
-      r.buttons.forEach((b, i) => b.setAttribute("aria-pressed", String(part[r.key] === i * 90)));
+      r.buttons.forEach((b, i) => b.setAttribute("aria-pressed", String(turn(part[r.key]) === i * 90)));
     }
-    for (const x of [...dims, ...position]) x.sync();
+    for (const x of ends) {
+      x.heading.textContent = `Kap i ${endName(part, x.end)} änden`;
+      x.node.setAttribute("aria-label", x.heading.textContent);
+    }
+    cutWarning.hidden = cutsFit(part);
+    for (const x of [...dims, ...position, ...rotations.map((r) => r.field), ...ends.flatMap((e) => e.fields)]) x.sync();
   };
 }
 

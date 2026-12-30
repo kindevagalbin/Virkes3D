@@ -1,6 +1,6 @@
 /** Bygger tabellerna för kaplista och materialåtgång (panel + utskrift). */
 import { TYPES, formatNumber as f } from "./model.js";
-import { buildCutlist } from "./cutlist.js";
+import { buildCutlist, cutText } from "./cutlist.js";
 
 /** Liten hjälpare: el("td", { className: "num" }, "text", nod …). Text blir aldrig HTML. */
 export function el(tag, props = {}, ...children) {
@@ -13,6 +13,12 @@ const table = (className, head, rows) =>
   el("table", { className },
     el("thead", {}, el("tr", {}, ...head.map((h) => el("th", { scope: "col" }, h)))),
     el("tbody", {}, ...rows.map((r) => el("tr", {}, ...r.map((c) => el("td", {}, c))))));
+
+/** Delnamn med eventuella kapvinklar på raden under. */
+function nameCell(row) {
+  const cuts = cutText(row.cuts, f);
+  return el("span", {}, row.names.join(", "), cuts ? el("small", {}, cuts) : null);
+}
 
 const title = (g) =>
   g.type === "regel" ? `${TYPES.regel} ${f(g.thickness)} × ${f(g.width)} mm` : `${TYPES.skiva} ${f(g.thickness)} mm`;
@@ -28,11 +34,16 @@ export function renderCutlist(container, project) {
     el("div", { className: "cut-group" },
       el("h3", {}, title(g)),
       table("cut-table", ["Antal", "Delnamn", "L × B × T (mm)"],
-        g.rows.map((r) => [`${r.count} st`, r.names.join(", "), `${f(r.length)} × ${f(r.width)} × ${f(r.thickness)}`])),
+        g.rows.map((r) => [`${r.count} st`, nameCell(r), `${f(r.length)} × ${f(r.width)} × ${f(r.thickness)}`])),
       g.tooBig?.length
         ? el("p", { className: "warning" },
             `Får inte plats på en skiva ${f(settings.sheetLength)} × ${f(settings.sheetWidth)} mm: ${g.tooBig.join(", ")}.`)
         : null));
+
+  if (groups.some((g) => g.rows.some((r) => r.cuts.some(Boolean)))) {
+    nodes.push(el("p", { className: "hint" },
+      "Kapvinklar anges för delens två ändar och räknas från ett rakt kap (0°). Speglade = som en tavelram, parallella = åt samma håll. L är längsta måttet, spets till spets."));
+  }
 
   const unit = (g) => (g.type === "regel" ? "m" : "m²");
   nodes.push(

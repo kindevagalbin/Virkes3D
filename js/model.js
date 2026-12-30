@@ -46,23 +46,83 @@ export const formatNumber = (v, decimals = 2, minDecimals = 0) =>
 
 /* ---------- Geometri ---------- */
 
-// Exakta heltal för 0/90/180/270° i stället för Math.cos/sin.
+/** Vinkeln omräknad till 0–360°. */
+export const turn = (deg) => ((deg % 360) + 360) % 360;
+// Exakta heltal för 0/90/180/270°, så att raka möbler aldrig får avrundningsfel.
 const COS = { 0: 1, 90: 0, 180: -1, 270: 0 };
 const SIN = { 0: 0, 90: 1, 180: 0, 270: -1 };
+const cos = (deg) => COS[turn(deg)] ?? Math.cos((deg * Math.PI) / 180);
+const sin = (deg) => SIN[turn(deg)] ?? Math.sin((deg * Math.PI) / 180);
+const tan = (deg) => (Math.abs(deg) === 45 ? Math.sign(deg) : Math.tan((deg * Math.PI) / 180));
 const mul = (a, b) => a.map((r) => [0, 1, 2].map((j) => r[0] * b[0][j] + r[1] * b[1][j] + r[2] * b[2][j]));
 
 /** Rotationsmatris Rx·Ry·Rz, samma ordning som Three.js Euler "XYZ". */
 export function rotationMatrix({ rx, ry, rz }) {
-  const X = [[1, 0, 0], [0, COS[rx], -SIN[rx]], [0, SIN[rx], COS[rx]]];
-  const Y = [[COS[ry], 0, SIN[ry]], [0, 1, 0], [-SIN[ry], 0, COS[ry]]];
-  const Z = [[COS[rz], -SIN[rz], 0], [SIN[rz], COS[rz], 0], [0, 0, 1]];
+  const X = [[1, 0, 0], [0, cos(rx), -sin(rx)], [0, sin(rx), cos(rx)]];
+  const Y = [[cos(ry), 0, sin(ry)], [0, 1, 0], [-sin(ry), 0, cos(ry)]];
+  const Z = [[cos(rz), -sin(rz), 0], [sin(rz), cos(rz), 0], [0, 0, 1]];
   return mul(mul(X, Y), Z);
 }
 
-/** Delens yttermått längs X, Y och Z efter rotation. */
+/*
+ * Kapvinklar. Ände A ligger vid lokalt −X och ände B vid +X. Varje ände har en
+ * vinkel över bredden (W) och en över tjockleken (T), räknat från ett rakt kap.
+ * Samma tecken i båda ändar ger speglade kap (tavelram), olika tecken ger
+ * parallella kap. Längden är alltid längsta måttet, spets till spets.
+ */
+export const CUT_KEYS = ["cutAW", "cutAT", "cutBW", "cutBT"];
+export const CUT_MAX = 75;
+
+/** Hur långt in från längsta spetsen änden ligger vid (y, z) på tvärsnittet. */
+function cutInset(part, end, y, z) {
+  const w = tan(part[end > 0 ? "cutBW" : "cutAW"]);
+  const t = tan(part[end > 0 ? "cutBT" : "cutAT"]);
+  return (Math.abs(w) * part.width) / 2 - w * z + (Math.abs(t) * part.thickness) / 2 - t * y;
+}
+
+/** Ändens läge längs delens längdaxel vid (y, z), räknat från delens mitt. */
+export function endX(part, end, y, z) {
+  const a = -part.length / 2 + cutInset(part, -1, y, z);
+  const b = part.length / 2 - cutInset(part, 1, y, z);
+  if (a > b) return (a + b) / 2; // kapen korsar varandra: låt dem mötas
+  return end > 0 ? b : a;
+}
+
+/** Får båda kapen plats på längden utan att korsa varandra? */
+export const cutsFit = (part) =>
+  [-1, 1].every((sy) => [-1, 1].every((sz) => {
+    const y = (sy * part.thickness) / 2, z = (sz * part.width) / 2;
+    return cutInset(part, -1, y, z) + cutInset(part, 1, y, z) < part.length;
+  }));
+
+/** Delens åtta verkliga hörn efter kapning och rotation, räknat från mitten. */
+export function corners(part) {
+  const m = rotationMatrix(part);
+  const list = [];
+  for (const end of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
+    const y = (sy * part.thickness) / 2, z = (sz * part.width) / 2;
+    const x = endX(part, end, y, z);
+    list.push(m.map((r) => r[0] * x + r[1] * y + r[2] * z));
+  }
+  return list;
+}
+
+/** Delens lägsta hörnkoordinater räknat från mitten. */
+function lowest(part) {
+  const list = corners(part);
+  return [0, 1, 2].map((i) => Math.min(...list.map((c) => c[i])));
+}
+
+/** Delens yttermått längs X, Y och Z efter kapning och rotation. */
 export function extents(part) {
-  const dims = [part.length, part.thickness, part.width];
-  return rotationMatrix(part).map((row) => row.reduce((sum, m, j) => sum + Math.abs(m) * dims[j], 0));
+  const list = corners(part);
+  return [0, 1, 2].map((i) => round(Math.max(...list.map((c) => c[i])) - Math.min(...list.map((c) => c[i]))));
+}
+
+/** Var delens mitt ligger i rummet. */
+export function partCenter(part) {
+  const low = lowest(part);
+  return [part.x - low[0], part.y - low[1], part.z - low[2]];
 }
 
 export function partBounds(part) {
@@ -85,12 +145,10 @@ export function totalBounds(parts) {
   return { min, max, size: max.map((v, i) => round(v - min[i])) };
 }
 
-/** Vilken världsaxel ett mått följer (0–2) och åt vilket håll (+1/−1). */
-export function dimAxis(part, key) {
+/** Riktningen i rummet som ett mått följer, som enhetsvektor. */
+export function dimDirection(part, key) {
   const local = ["length", "thickness", "width"].indexOf(key);
-  const column = rotationMatrix(part).map((row) => row[local]);
-  const axis = column.findIndex((v) => v !== 0);
-  return { axis, sign: column[axis] };
+  return rotationMatrix(part).map((row) => row[local]);
 }
 
 /**
@@ -99,12 +157,38 @@ export function dimAxis(part, key) {
  */
 export function resizePart(part, key, value, end) {
   const next = round(clamp(value, LIMITS.dimMin, LIMITS.dimMax));
-  const { axis, sign } = dimAxis(part, key);
-  if (sign * end < 0) {
-    const position = "xyz"[axis];
-    part[position] = round(part[position] - (next - part[key]));
-  }
+  const shift = ((next - part[key]) / 2) * end;
+  const direction = dimDirection(part, key);
+  const center = partCenter(part).map((c, i) => c + direction[i] * shift);
   part[key] = next;
+  const low = lowest(part);
+  ["x", "y", "z"].forEach((axis, i) => (part[axis] = round(center[i] + low[i])));
+}
+
+/** Vad änden heter för den som tittar på möbeln, t.ex. "nedre". */
+export function endName(part, end) {
+  const d = dimDirection(part, "length").map((v) => v * end);
+  const axis = d.reduce((best, v, i) => (Math.abs(v) > Math.abs(d[best]) + 1e-6 ? i : best), 0);
+  return [["vänster", "höger"], ["nedre", "övre"], ["bakre", "främre"]][axis][d[axis] > 0 ? 1 : 0];
+}
+
+/**
+ * Kapar en ände så att snittet blir vågrätt (mot golv/skiva) eller lodrätt
+ * (mot vägg/stolpe) med delens nuvarande lutning. Returnerar false om delen
+ * ligger så att det inte går.
+ */
+export function levelCut(part, end, kind) {
+  const m = rotationMatrix(part);
+  const along = dimDirection(part, "length");
+  const normal = kind === "vågrätt" ? [0, 1, 0] : [along[0], 0, along[2]];
+  const n = [0, 1, 2].map((j) => m[0][j] * normal[0] + m[1][j] * normal[1] + m[2][j] * normal[2]);
+  if (Math.abs(n[0]) < 0.01) return false;
+  const degrees = (slope) => round((Math.atan(slope * end) * 180) / Math.PI);
+  const w = degrees(-n[2] / n[0]), t = degrees(-n[1] / n[0]);
+  if (Math.max(Math.abs(w), Math.abs(t)) > CUT_MAX) return false;
+  part[end > 0 ? "cutBW" : "cutAW"] = w;
+  part[end > 0 ? "cutBT" : "cutAT"] = t;
+  return true;
 }
 
 /**
@@ -145,13 +229,14 @@ const number = (v, fallback, lo, hi) => {
   const n = typeof v === "string" ? parseNumber(v) : v;
   return Number.isFinite(n) ? round(clamp(n, lo, hi)) : fallback;
 };
-const angle = (v) => (Number.isFinite(Number(v)) ? ((((Math.round(Number(v) / 90) * 90) % 360) + 360) % 360) : 0);
+const angle = (v) => (Number.isFinite(Number(v)) ? round(Number(v) % 360) : 0);
 
 /** Gör om okänd indata till en giltig del. */
 export function normalizePart(raw = {}) {
   const type = raw.type === "regel" ? "regel" : "skiva";
   const d = PART_DEFAULTS[type];
   const dim = (key) => number(raw[key], d[key], LIMITS.dimMin, LIMITS.dimMax);
+  const cutAngle = (key) => number(raw[key], 0, -CUT_MAX, CUT_MAX);
   const pos = (key) => number(raw[key], 0, -LIMITS.posMax, LIMITS.posMax);
   return {
     id: typeof raw.id === "string" && raw.id ? raw.id : newId(),
@@ -160,6 +245,7 @@ export function normalizePart(raw = {}) {
     length: dim("length"), width: dim("width"), thickness: dim("thickness"),
     x: pos("x"), y: pos("y"), z: pos("z"),
     rx: angle(raw.rx), ry: angle(raw.ry), rz: angle(raw.rz),
+    ...Object.fromEntries(CUT_KEYS.map((key) => [key, cutAngle(key)])),
     finish: typeof raw.finish === "string" ? raw.finish : null, // null = samma som möbeln
   };
 }

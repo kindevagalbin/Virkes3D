@@ -32,6 +32,10 @@ Markera en del och välj läge i 3D-vyn. Tryck på samma knapp igen för att st�
 - **Flytta:** dra i en pil för att flytta i en riktning (röd = sidled, grön = höjd, blå = djup), eller i själva delen för att flytta den fritt i ytan du tar tag i. Den snäpper mot golvet och andra delars kanter. Måtten ändras aldrig.
 - **Storlek:** dra i pilarna för att ändra längden, och för skivor även bredden. Motsatt kant ligger still.
 
+## Lutning och kapvinklar
+
+Under **Redigera → Läge** kan delen vridas till valfri vinkel. Under **Kapvinklar** får varje ände en egen vinkel över bredden och tjockleken, räknat från ett rakt kap (0°). **Vågrätt** och **Lodrätt** räknar ut kapet från delens lutning, till exempel för ett lutande ben mot golvet. Längden är alltid längsta måttet, spets till spets, och vinklarna står i kaplistan.
+
 ## Så räknas måtten
 
 - X = bredd åt höger, Y = höjd uppåt, Z = djup framåt. En scenenhet är exakt 1 mm.

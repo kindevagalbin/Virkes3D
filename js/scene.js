@@ -4,7 +4,7 @@
  */
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { extents, dimAxis, totalBounds, formatNumber } from "./model.js";
+import { extents, partCenter, dimDirection, endX, CUT_KEYS, totalBounds, formatNumber } from "./model.js";
 import { finishKey, finishMaterial, finishOf, TEXTURE_MM } from "./finishes.js";
 
 const ACCENT = "#1257b8";
@@ -186,6 +186,8 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
     let hash = 0; // olika utsnitt av ådringen per del
     for (const ch of part.id) hash = (hash * 31 + ch.charCodeAt(0)) % 997;
     for (let i = 0; i < pos.count; i++) {
+      // Flytta ändarnas hörn till kapsnittet. Alla sidor förblir plana.
+      pos.setX(i, endX(part, Math.sign(pos.getX(i)), pos.getY(i), pos.getZ(i)));
       const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
       const isEnd = Math.abs(normal.getX(i)) > 0.5;
       const isFlat = Math.abs(normal.getY(i)) > 0.5;
@@ -193,6 +195,7 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
       const across = isFlat ? z : y;
       uv.setXY(i, along / TEXTURE_MM.along + hash / 997, across / TEXTURE_MM.across + hash / 313);
     }
+    g.computeVertexNormals(); // snedkapade ändar har ny riktning
     return g;
   }
 
@@ -220,7 +223,7 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
         meshes.set(part.id, mesh);
         scene.add(mesh);
       }
-      const shape = `${part.length}|${part.width}|${part.thickness}`;
+      const shape = `${part.length}|${part.width}|${part.thickness}|${CUT_KEYS.map((key) => part[key])}`;
       if (mesh.userData.shape !== shape) {
         mesh.userData.shape = shape;
         mesh.geometry.dispose();
@@ -228,8 +231,7 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
         mesh.children[0].geometry.dispose();
         mesh.children[0].geometry = new THREE.EdgesGeometry(mesh.geometry);
       }
-      const e = extents(part);
-      mesh.position.set(part.x + e[0] / 2, part.y + e[1] / 2, part.z + e[2] / 2);
+      mesh.position.set(...partCenter(part));
       mesh.rotation.set(...[part.rx, part.ry, part.rz].map(THREE.MathUtils.degToRad), "XYZ");
       paint(mesh, finishKey(part, project), part === selected);
     }
@@ -306,13 +308,18 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
     for (const h of handles) {
       h.group.visible = Boolean(selected) && h.mode === dragMode && !(h.key === "width" && selected.type === "regel");
       if (!h.group.visible) continue;
-      const { axis, sign } = h.mode === "flytta" ? { axis: h.axis, sign: 1 } : dimAxis(selected, h.key);
-      const direction = sign * (h.end ?? 1);
-      const e = extents(selected);
-      h.dir.set(0, 0, 0).setComponent(axis, direction);
-      h.base
-        .set(selected.x + e[0] / 2, selected.y + e[1] / 2, selected.z + e[2] / 2)
-        .addScaledVector(h.dir, e[axis] / 2);
+      if (h.mode === "flytta") {
+        const e = extents(selected);
+        h.dir.set(0, 0, 0).setComponent(h.axis, 1);
+        h.base
+          .set(selected.x + e[0] / 2, selected.y + e[1] / 2, selected.z + e[2] / 2)
+          .addScaledVector(h.dir, e[h.axis] / 2);
+      } else {
+        // Storlekspilarna följer delens egen lutning.
+        const reach = h.key === "length" ? Math.abs(endX(selected, h.end, 0, 0)) : selected.width / 2;
+        h.dir.set(...dimDirection(selected, h.key)).multiplyScalar(h.end);
+        h.base.set(...partCenter(selected)).addScaledVector(h.dir, reach);
+      }
       const mm = mmPerPixel(h.base, camera, height);
       h.group.position.copy(h.base).addScaledVector(h.dir, 4 * mm);
       h.group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), h.dir);

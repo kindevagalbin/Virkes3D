@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  Store, normalizePart, normalizeProject, extents, partBounds, totalBounds, resizePart, snapMove,
+  Store, normalizePart, normalizeProject, extents, partBounds, totalBounds, resizePart, snapMove, corners, partCenter, levelCut, cutsFit, endName,
   parseNumber, formatInput, nextName, loadSaved, STORAGE_KEY,
 } from "../js/model.js";
-import { buildCutlist } from "../js/cutlist.js";
+import { buildCutlist, cutText } from "../js/cutlist.js";
 import { exampleProject } from "../js/example.js";
 
 const board = (over = {}) => normalizePart({ name: "A", type: "skiva", length: 500, width: 300, thickness: 18, ...over });
@@ -46,6 +46,57 @@ test("flytta: snäpper mot kanter och golv, annars mot steg", () => {
   assert.deepEqual(snapMove(part, [other], [-97, 21, null], opts), [-100, 18, 0]); // högerkant mot vänsterkant, ovanpå
   assert.deepEqual(snapMove(part, [], [33, -40, null], opts), [35, 0, 0]); // inte genom golvet
   assert.deepEqual(snapMove(board({ y: -50 }), [], [0, -40, null], opts), [0, -40, 0]);
+});
+
+const near = (a, b, eps = 0.02) => assert.ok(Math.abs(a - b) < eps, `${a} ≠ ${b}`);
+const world = (p) => { const c = partCenter(p); return corners(p).map((q) => q.map((v, i) => v + c[i])); };
+
+test("lutning: lägsta hörnet hamnar på Y och yttermåtten stämmer", () => {
+  const p = board({ type: "regel", length: 1000, width: 45, thickness: 45, rz: 30, x: 5, y: 7 });
+  near(Math.min(...world(p).map((c) => c[1])), 7);
+  near(Math.min(...world(p).map((c) => c[0])), 5);
+  near(extents(p)[1], 1000 * 0.5 + 45 * Math.cos(Math.PI / 6));
+  assert.deepEqual(extents(board({ rz: -270 })), [18, 500, 300]);
+  assert.equal(normalizePart({ rx: 12.5 }).rx, 12.5);
+});
+
+test("vågrätt och lodrätt kap blir plana i alla lutningar", () => {
+  for (const rx of [0, 12, -20]) for (const ry of [0, 35, 90]) for (const rz of [75, 90, 100, -80, 260]) {
+    const p = board({ type: "regel", length: 800, width: 70, thickness: 45, rx, ry, rz });
+    assert.ok(levelCut(p, 1, "vågrätt") && levelCut(p, -1, "vågrätt"));
+    const ys = world(p).map((c) => c[1]).sort((a, b) => a - b);
+    near(ys[0], ys[3], 0.05); near(ys[4], ys[7], 0.05); near(ys[0], 0);
+  }
+  const brace = board({ type: "regel", length: 600, width: 45, thickness: 45, rz: 45 });
+  assert.ok(levelCut(brace, 1, "lodrätt") && levelCut(brace, -1, "vågrätt"));
+  const xs = world(brace).slice(4).map((c) => c[0]);
+  for (const x of xs) near(x, xs[0], 0.05);
+  assert.equal(levelCut(board(), 1, "vågrätt"), false);
+});
+
+test("ändra längd på lutande, snedkapad del: andra änden ligger still", () => {
+  const p = board({ rz: 70, rx: 10, cutAW: 30, cutBT: -20, x: 1, y: 2, z: 3 });
+  const before = world(p).slice(0, 4);
+  resizePart(p, "length", 700, 1);
+  world(p).slice(0, 4).forEach((c, i) => c.forEach((v, j) => near(v, before[i][j])));
+  assert.equal(p.length, 700);
+});
+
+test("kapvinklar: rimlighet, ändnamn och kaplista", () => {
+  assert.ok(cutsFit(board({ cutAW: 30, cutBW: 30 })));
+  assert.ok(!cutsFit(board({ length: 400, cutAW: 45, cutBW: 45 })));
+  assert.deepEqual([endName(board(), 1), endName(board({ rz: 80 }), -1), endName(board({ ry: 90 }), -1)], ["höger", "nedre", "främre"]);
+  const settings = { woodWaste: 0, sheetWaste: 0, sheetLength: 2440, sheetWidth: 1220 };
+  const wood = (o) => normalizePart({ type: "regel", length: 500, width: 70, thickness: 45, ...o });
+  const rows = (...p) => buildCutlist(p, settings)[0].rows;
+  assert.equal(rows(wood({ cutAW: 45, cutBW: 45 }), wood({ cutAW: -45, cutBW: -45 })).length, 1); // samma ram, vänd
+  assert.equal(rows(wood({ cutBW: 30 }), wood({ cutAW: 30 })).length, 1); // andra änden först
+  assert.equal(rows(wood({ cutAW: 45, cutBW: 45 }), wood({ cutAW: 45, cutBW: -45 })).length, 2); // ram ≠ parallell
+  assert.equal(rows(wood({ cutBW: 30 }), wood({ width: 45, thickness: 70, cutBT: 30 })).length, 1); // regel på högkant
+  const text = (o) => cutText(rows(wood(o))[0].cuts, String);
+  assert.equal(text({}), "");
+  assert.equal(text({ cutAW: 45, cutBW: 45 }), "Kapas 45° / 45° över bredden, speglade");
+  assert.equal(text({ cutAT: 10, cutBT: -10 }), "Kapas 10° / 10° över tjockleken, parallella");
 });
 
 test("exempelmöbeln: rätt yttermått, inga delar går in i varandra och ingen svävar", () => {
