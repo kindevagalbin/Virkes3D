@@ -20,7 +20,7 @@ function nameCell(row) {
   return el("span", {}, row.names.join(", "), cuts ? el("small", {}, cuts) : null);
 }
 
-const title = (g) =>
+export const materialTitle = (g) =>
   g.type === "regel" ? `${TYPES.regel} ${f(g.thickness)} × ${f(g.width)} mm` : `${TYPES.skiva} ${f(g.thickness)} mm`;
 
 export function renderCutlist(container, project) {
@@ -32,7 +32,7 @@ export function renderCutlist(container, project) {
   const groups = buildCutlist(parts, settings);
   const nodes = groups.map((g) =>
     el("div", { className: "cut-group" },
-      el("h3", {}, title(g)),
+      el("h3", {}, materialTitle(g)),
       table("cut-table", ["Antal", "Delnamn", "L × B × T (mm)"],
         g.rows.map((r) => [`${r.count} st`, nameCell(r), `${f(r.length)} × ${f(r.width)} × ${f(r.thickness)}`])),
       g.tooBig?.length
@@ -51,14 +51,14 @@ export function renderCutlist(container, project) {
       el("h3", {}, "Materialåtgång"),
       table("material-table", ["Material", "Netto", "Med spill", "Skivor"],
         groups.map((g) => [
-          title(g),
+          materialTitle(g),
           `${f(g.net, 2, 2)}\u00a0${unit(g)}`,
           `${f(g.gross, 2, 2)}\u00a0${unit(g)} (+${f(g.waste)}\u00a0%)`,
           g.type === "skiva" ? `ca ${g.sheets} st` : "–",
         ])),
       el("p", { className: "hint" },
         groups.some((g) => g.type === "skiva")
-          ? `Antal skivor räknas på ytan med skivformatet ${f(settings.sheetLength)} × ${f(settings.sheetWidth)} mm. Gör en sågplan innan du köper.`
-          : "Löpmeter räknas på delarnas längd. Kontrollera mot butikens längder innan du köper.")));
+          ? `Antal skivor räknas på ytan med skivformatet ${f(settings.sheetLength)} × ${f(settings.sheetWidth)} mm. Se om det räcker i fliken Kapskiss.`
+          : "Löpmeter räknas på delarnas längd. Se om det räcker i fliken Kapskiss.")));
   container.replaceChildren(...nodes);
 }

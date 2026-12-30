@@ -27,6 +27,14 @@ export function cutText([aw, at, bw, bt], format) {
   return text && `Kapas ${text}`;
 }
 
+/** Materialet en del sågas ur. 45×70 och 70×45 är samma regel, bara vänd. */
+export function materialOf(p) {
+  if (p.type !== "regel") return { key: `skiva:${p.thickness}`, type: p.type, thickness: p.thickness, width: null, wide: p.width };
+  const thin = Math.min(p.width, p.thickness), wide = Math.max(p.width, p.thickness);
+  return { key: `regel:${thin}x${wide}`, type: p.type, thickness: thin, width: wide, wide };
+}
+export const compareMaterials = (a, b) => b.type.localeCompare(a.type) || a.thickness - b.thickness || a.width - b.width;
+
 /**
  * Grupperar delarna: skivor per tjocklek, virke per dimension.
  * Lika stora delar i samma grupp slås ihop till en rad med antal.
@@ -35,11 +43,8 @@ export function buildCutlist(parts, settings) {
   const groups = new Map();
   for (const p of parts) {
     const isWood = p.type === "regel";
-    // 45×70 och 70×45 är samma regel, bara vänd.
-    const thin = isWood ? Math.min(p.width, p.thickness) : p.thickness;
-    const wide = isWood ? Math.max(p.width, p.thickness) : p.width;
-    const key = isWood ? `regel:${thin}x${wide}` : `skiva:${thin}`;
-    if (!groups.has(key)) groups.set(key, { type: p.type, thickness: thin, width: isWood ? wide : null, rows: new Map() });
+    const { key, type, thickness: thin, width, wide } = materialOf(p);
+    if (!groups.has(key)) groups.set(key, { type, thickness: thin, width, rows: new Map() });
     const rows = groups.get(key).rows;
     // Skivor vänds inte (längd/bredd styr fiberriktningen).
     const cuts = canonicalCuts(p, isWood && p.thickness > p.width);
@@ -57,7 +62,7 @@ export function buildCutlist(parts, settings) {
       const group = { ...g, rows, count: rows.reduce((n, r) => n + r.count, 0) };
       return g.type === "regel" ? withWoodTotals(group, settings) : withSheetTotals(group, settings);
     })
-    .sort((a, b) => b.type.localeCompare(a.type) || a.thickness - b.thickness || a.width - b.width);
+    .sort(compareMaterials);
 }
 
 function withWoodTotals(group, { woodWaste }) {

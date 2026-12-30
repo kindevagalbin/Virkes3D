@@ -46,6 +46,10 @@ Välj **Mät** och tryck på två ställen: hörn, kanter eller ytor. Linjalen u
 
 Under **Redigera → Läge** kan delen vridas till valfri vinkel. Under **Kapvinklar** får varje ände en egen vinkel över bredden och tjockleken, räknat från ett rakt kap (0°). **Vågrätt** och **Lodrätt** räknar ut kapet från delens lutning, till exempel för ett lutande ben mot golvet. Längden är alltid längsta måttet, spets till spets, och vinklarna står i kaplistan.
 
+## Kapskiss
+
+Under **Kapskiss** fyller man i vad man tänker köpa av varje material. Appen lägger ut delarna, med plats för sågspåret, och visar om det räcker. Skivor läggs ut så att varje snitt går rakt igenom. Delarna kan också dras och vridas för hand.
+
 ## Konto
 
 Konton och sparade ritningar ligger i Supabase. Utan konto fungerar appen som vanligt och sparar i webbläsaren.
@@ -70,6 +74,7 @@ Konton och sparade ritningar ligger i Supabase. Utan konto fungerar appen som va
 | `js/cutlist.js`, `js/cutlist-view.js` | Beräkning och tabeller |
 | `js/ui.js`, `js/app.js` | Paneler, formulär och knappar |
 | `js/print.js` | Utskriftsvänlig ritning |
+| `js/cutplan.js`, `js/cutplan-view.js` | Kapskiss: beräkning och ritning |
 | `js/cloud.js`, `js/account.js`, `js/config.js` | Konto, molnsparning och kontodialog |
 | `js/example.js` | Exempelmöbeln |
 

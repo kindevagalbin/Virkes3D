@@ -1,6 +1,7 @@
 /** Utskriftsvänlig ritning: stillbilder, yttermått, kaplista och material. */
 import { totalBounds, formatNumber as f } from "./model.js";
 import { el, renderCutlist } from "./cutlist-view.js";
+import { renderPrintPlan } from "./cutplan-view.js";
 
 export const fileName = (name, ext) =>
   `${name.trim().toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "") || "mobel"}.${ext}`;
@@ -56,6 +57,8 @@ export function openPrintView(project, scene, toast) {
 
   const cutlist = el("div");
   renderCutlist(cutlist, project);
+  const plan = el("div", { className: "print-plan" });
+  renderPrintPlan(plan, project);
 
   view.replaceChildren(
     el("div", { className: "print-toolbar" },
@@ -72,7 +75,9 @@ export function openPrintView(project, scene, toast) {
       el("div", { className: "small-images" },
         ...small.map(([src, label]) => el("figure", {}, el("img", { src, alt: `${name}, ${label.toLowerCase()}` }), el("figcaption", {}, label)))),
       el("h2", {}, "Kaplista"),
-      cutlist));
+      cutlist,
+      el("h2", {}, "Kapskiss"),
+      plan));
   view.hidden = false;
   view.scrollTop = 0;
   app.inert = true;

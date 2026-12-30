@@ -6,6 +6,7 @@ import {
 } from "../js/model.js";
 import { buildCutlist, cutText } from "../js/cutlist.js";
 import { exampleProject } from "../js/example.js";
+import { planMaterials, planFor, editPlan, snapPlace } from "../js/cutplan.js";
 
 const board = (over = {}) => normalizePart({ name: "A", type: "skiva", length: 500, width: 300, thickness: 18, ...over });
 const angles = [0, 90, 180, 270];
@@ -297,4 +298,73 @@ test("linjal: mellan delar som sitter ihop, från kanten närmast trycket", () =
   assert.deepEqual(run({ id: "t", idx: [3], offset: [-500, 14, 200] }, { id: "b", idx: [1, 3, 7, 5], offset: [-15, -190, 22.5] }), [80, 0]);
   const across = measure(parts, { along: 0, a: { id: "t", idx: [3, 7], offset: [480, 14, 200] }, b: { id: "b", idx: [1, 3, 7, 5], offset: [15, 0, 22.5] } });
   assert.equal(across.distance, 1000 - 125); // högra änden till benets högra sida
+});
+
+/* ---------- Kapskiss ---------- */
+
+const project = (parts, cutPlan) => normalizeProject({ parts, cutPlan });
+const planOf = (p, i = 0) => planFor(p, planMaterials(p.parts)[i]);
+const sheet = (name, length, width, extra) => ({ id: name, name, type: "skiva", length, width, thickness: 18, ...extra });
+const beam = (name, length) => ({ id: name, name, type: "regel", length, width: 45, thickness: 95 });
+const buy = (key, stock, extra) => ({ kerf: 3, materials: { [key]: { stock, places: null } }, ...extra });
+
+test("kapskiss: virke räknar med sågspåret", () => {
+  const parts = [beam("a", 1200), beam("b", 1200), beam("c", 1200)];
+  const rows = (length, count = 1) => buy("regel:45x95", [{ length, count }]);
+  assert.equal(planOf(project(parts, rows(3600))).fits, false); // 3 × 1200 + 2 sågspår = 3606
+  assert.equal(planOf(project(parts, rows(3600))).suggested, 2);
+  assert.equal(planOf(project(parts, rows(3606))).fits, true);
+  assert.deepEqual(planOf(project(parts, rows(3606))).laid.map((o) => o.place.x), [0, 1203, 2406]);
+  assert.equal(planOf(project(parts, { ...rows(3600), kerf: 0 })).fits, true);
+});
+
+test("kapskiss: hittar en delning som girig utläggning missar", () => {
+  // Störst först ger 4+4 och 3+3+3, och en trea blir över. Rätt är 4+3+3 på båda.
+  const parts = [400, 400, 300, 300, 300, 300].map((l, i) => beam(`r${i}`, l));
+  assert.equal(planOf(project(parts, buy("regel:45x95", [{ length: 1000, count: 2 }], { kerf: 0 }))).fits, true);
+});
+
+test("kapskiss: skivor, vridning och fiberriktning", () => {
+  const parts = [sheet("a", 600, 1000), sheet("b", 600, 1000)];
+  const plan = buy("skiva:18", [{ length: 2010, width: 600, count: 1 }]);
+  assert.equal(planOf(project(parts, plan)).fits, true);
+  const grain = planOf(project(parts, { ...plan, keepGrain: true }));
+  assert.equal(grain.fits, false);
+  assert.equal(grain.tooBig.length, 2);
+  assert.equal(grain.suggested, null);
+});
+
+test("kapskiss: förslaget räcker alltid och inget ligger på något annat", () => {
+  let seed = 7;
+  const random = (lo, hi) => lo + ((seed = (seed * 16807) % 2147483647) % (hi - lo));
+  for (let round = 0; round < 40; round++) {
+    const parts = Array.from({ length: random(1, 30) }, (_, i) =>
+      round % 2 ? beam(`p${i}`, random(80, 3600)) : sheet(`p${i}`, random(60, 1400), random(40, 1100)));
+    const first = planOf(project(parts));
+    assert.ok(first.fits, `omgång ${round}`);
+    // En skiva för lite: förslaget ska ge samma svar som sedan verkligen räcker.
+    const [row] = first.stock;
+    const key = round % 2 ? "regel:45x95" : "skiva:18";
+    const small = planOf(project(parts, buy(key, [{ ...row, count: Math.max(1, row.count - 1) }, { ...row, length: 900, count: 1 }])));
+    if (!small.fits) {
+      const fixed = planOf(project(parts, buy(key, [{ ...row, count: small.suggested }, { ...row, length: 900, count: 1 }])));
+      assert.ok(fixed.fits, `omgång ${round} efter förslag`);
+    }
+  }
+});
+
+test("kapskiss: egna lägen sparas, krockar syns och nya delar hamnar bredvid", () => {
+  const p = project([sheet("a", 600, 400), sheet("b", 600, 400)], buy("skiva:18", [{ length: 2440, width: 1220, count: 1 }]));
+  const [material] = planMaterials(p.parts);
+  const entry = editPlan(p, material, { freeze: true });
+  entry.places.a = { stock: "a", n: 0, x: 0, y: 0, turned: false };
+  entry.places.b = { ...entry.places.a, x: 601 };
+  assert.deepEqual([...planOf(p).conflicts].sort(), ["a", "b"]); // bara 1 mm till sågspåret
+  entry.places.b = snapPlace(planOf(p), 3, material.pieces[1], entry.places.b, 10);
+  assert.equal(entry.places.b.x, 603);
+  assert.equal(planOf(p).fits, true);
+  const loaded = normalizeProject(JSON.parse(JSON.stringify({ ...p, parts: [...p.parts, sheet("c", 100, 100)] })));
+  assert.deepEqual(loaded.cutPlan.materials["skiva:18"].places, entry.places);
+  assert.deepEqual(planOf(loaded).unplaced.map((x) => x.id), ["c"]);
+  assert.deepEqual(normalizeProject({ parts: [], cutPlan: { kerf: "x", materials: { "<b>": {}, "skiva:18": { stock: [] } } } }).cutPlan, { kerf: 3, keepGrain: false, materials: {} });
 });

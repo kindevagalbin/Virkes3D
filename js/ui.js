@@ -57,7 +57,7 @@ let fieldId = 0;
  * get() läser värdet, set(v, commit) skriver det. commit är false medan man
  * skriver, så att hela inmatningen blir ett enda ångra-steg.
  */
-function numberField({ label, unit = "mm", min, max, signed = false, getStep, get, set, commit }) {
+export function numberField({ label, unit = "mm", min, max, signed = false, getStep, get, set, commit }) {
   const id = `falt-${++fieldId}`;
   const input = el("input", { id, type: "text", autocomplete: "off", enterKeyHint: "done" });
   input.inputMode = "decimal";

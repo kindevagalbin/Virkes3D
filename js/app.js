@@ -2,6 +2,7 @@
 import { Store, loadSaved, normalizeProject, emptyProject, resizePart, snapMove, moveGroup, formatNumber } from "./model.js";
 import { createScene } from "./scene.js";
 import { initUI, isMobile, setDrawer, setTab, toast } from "./ui.js";
+import { initCutPlan } from "./cutplan-view.js";
 import { exampleProject } from "./example.js";
 import { openPrintView, download, fileName } from "./print.js";
 
@@ -15,6 +16,7 @@ try { storage = window.localStorage; } catch { /* blockerad av webbläsaren */ }
 
 const store = new Store(loadSaved(storage) ?? emptyProject(), storage);
 initUI(store, pick);
+initCutPlan(store);
 
 /* ---------- Markering ---------- */
 let multi = false; // "Markera flera": varje tryck lägger till eller tar bort
@@ -247,6 +249,7 @@ document.addEventListener("keydown", (e) => {
   const key = e.key.toLowerCase();
   if (mod && key === "z") { e.preventDefault(); e.shiftKey ? store.redo() : store.undo(); }
   else if (mod && key === "y") { e.preventDefault(); store.redo(); }
+  else if (document.body.dataset.tab === "kapskiss") return; // delarna syns inte i 3D just nu
   else if (mod && key === "d" && store.selection.length) { e.preventDefault(); actions.duplicate(); }
   else if ((e.key === "Delete" || e.key === "Backspace") && store.selection.length) { e.preventDefault(); actions.remove(); }
   else if (mod && key === "a") { e.preventDefault(); actions["select-all"](); }

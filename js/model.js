@@ -13,7 +13,7 @@
 // Nyckeln har kvar appens första namn så att redan sparade ritningar inte försvinner.
 export const STORAGE_KEY = "mobelritaren.projekt.v1";
 export const TYPES = { skiva: "Skivmaterial", regel: "Regel/Virke" };
-export const LIMITS = { dimMin: 1, dimMax: 10000, posMax: 20000, maxParts: 500 };
+export const LIMITS = { dimMin: 1, dimMax: 10000, posMax: 20000, maxParts: 500, stockMax: 200, stockRows: 6 };
 
 export const DEFAULT_SETTINGS = {
   woodWaste: 10, // % spill på virke
@@ -369,6 +369,34 @@ const number = (v, fallback, lo, hi) => {
 };
 const angle = (v) => (Number.isFinite(Number(v)) ? round(Number(v) % 360) : 0);
 
+/** Kapskissen: vad man köper av varje material och var delarna ligger. */
+function normalizeCutPlan(raw) {
+  const object = (v) => (v && typeof v === "object" ? v : {});
+  const plan = object(raw);
+  const materials = {};
+  for (const [key, value] of Object.entries(object(plan.materials)).slice(0, 200)) {
+    if (!/^(skiva:[\d.]+|regel:[\d.]+x[\d.]+)$/.test(key) || !Array.isArray(value?.stock) || !value.stock.length) continue;
+    const stock = value.stock.slice(0, LIMITS.stockRows).map((s, i) => ({
+      id: "abcdefghijkl"[i],
+      length: number(s?.length, 2440, 10, LIMITS.dimMax),
+      width: number(s?.width, 1220, 1, LIMITS.dimMax),
+      count: Math.round(number(s?.count, 1, 1, LIMITS.stockMax)),
+    }));
+    // Raderna får nya id i ordning; delarnas lägen följer med.
+    const ids = new Map(value.stock.slice(0, LIMITS.stockRows).map((s, i) => [s?.id, stock[i].id]));
+    const places = value.places && typeof value.places === "object"
+      ? Object.fromEntries(Object.entries(value.places).slice(0, LIMITS.maxParts).map(([id, p]) => [id, {
+          stock: ids.get(p?.stock) ?? null,
+          n: Math.round(number(p?.n, 0, 0, LIMITS.stockMax)),
+          x: number(p?.x, 0, 0, LIMITS.dimMax), y: number(p?.y, 0, 0, LIMITS.dimMax),
+          turned: p?.turned === true,
+        }]))
+      : null;
+    materials[key] = { stock, places };
+  }
+  return { kerf: number(plan.kerf, 3, 0, 20), keepGrain: plan.keepGrain === true, materials };
+}
+
 /** Gör om okänd indata till en giltig del. */
 export function normalizePart(raw = {}) {
   const type = raw.type === "regel" ? "regel" : "skiva";
@@ -416,6 +444,7 @@ export function normalizeProject(raw) {
       step: [1, 5, 10, 50].includes(s.step) ? s.step : d.step,
       showDims: s.showDims !== false,
     },
+    cutPlan: normalizeCutPlan(raw.cutPlan),
   };
 }
 
