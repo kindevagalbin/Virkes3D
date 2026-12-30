@@ -4,7 +4,7 @@
  */
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { extents, partCenter, dimDirection, endX, CUT_KEYS, totalBounds, formatNumber } from "./model.js";
+import { extents, corners, partCenter, dimDirection, endX, CUT_KEYS, totalBounds, formatNumber } from "./model.js";
 import { finishKey, finishMaterial, finishOf, TEXTURE_MM } from "./finishes.js";
 
 const ACCENT = "#1257b8";
@@ -650,6 +650,19 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
   return {
     sync, setView, snapshot,
     fit: () => fit(),
+    /** Visar hela möbeln om den markerade delen hamnat utanför bild. */
+    reveal() {
+      if (!selected) return;
+      camera.updateMatrixWorld();
+      const { top, bottom } = getInsets();
+      const center = partCenter(selected);
+      const visible = corners(selected).every((c) => {
+        const p = new THREE.Vector3(...c.map((v, i) => v + center[i])).project(camera);
+        const y = ((1 - p.y) / 2) * height;
+        return Math.abs(p.x) <= 1 && p.z < 1 && y >= top && y <= height - bottom;
+      });
+      if (!visible) fit();
+    },
     get view() { return view; },
     get lengthIsEndOn() {
       return Boolean(selected) && dragMode === "storlek" && !handles.some((h) => h.key === "length" && h.group.visible);

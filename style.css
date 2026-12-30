@@ -38,6 +38,7 @@ button {
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
+button.dimmed { opacity: .55; }
 button:disabled { opacity: .45; cursor: default; }
 button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
@@ -189,7 +190,7 @@ td { overflow-wrap: anywhere; }
 .toast.show { opacity: 1; visibility: visible; }
 @media (prefers-reduced-motion: reduce) { .toast { transition: none; } }
 
-.mobile-only { display: none !important; }
+.mobile-only, .mobile-only-grid { display: none !important; }
 
 /* Desktop: listan och formuläret visas tillsammans. */
 @media (min-width: 768px) {
@@ -200,6 +201,7 @@ td { overflow-wrap: anywhere; }
 /* ---------- Mobil: 3D-vyn överst, utfällbar panel och flikar nederst ---------- */
 @media (max-width: 767px) {
   .mobile-only { display: revert !important; }
+  .mobile-only-grid { display: grid !important; }
   .desktop-only { display: none !important; }
   /* 16 px hindrar iOS från att zooma in när ett fält får fokus. */
   input, select { font-size: 16px !important; }

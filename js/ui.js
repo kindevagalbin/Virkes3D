@@ -363,9 +363,13 @@ export function initUI(store) {
     const has = store.project.parts.length > 0;
     for (const [action, enabled] of [
       ["undo", store.canUndo], ["redo", store.canRedo],
-      ["duplicate", selected], ["remove", selected], ["print", has],
+      ["print", has],
     ]) {
       for (const b of document.querySelectorAll(`[data-action=${action}]`)) b.disabled = !enabled;
+    }
+    // Går att trycka på även utan markerad del: då förklarar appen vad som saknas.
+    for (const b of document.querySelectorAll("[data-action=duplicate], [data-action=remove]")) {
+      b.classList.toggle("dimmed", !selected);
     }
     $("#empty-state").hidden = has;
     $("#selection-chip").hidden = !selected;

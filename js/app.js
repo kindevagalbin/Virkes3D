@@ -99,6 +99,7 @@ applyModes();
 /* ---------- Knappar ---------- */
 const add = (type) => () => {
   store.addPart(type);
+  scene?.reveal();
   if (isMobile.matches) setTab("redigera");
 };
 const actions = {
@@ -106,8 +107,14 @@ const actions = {
   redo: () => store.redo(),
   "add-regel": add("regel"),
   "add-skiva": add("skiva"),
-  duplicate: () => store.duplicateSelected(),
+  duplicate: () => {
+    if (!store.selected) return toast("Markera den del du vill kopiera först.");
+    store.duplicateSelected();
+    scene?.reveal();
+    toast(`${store.selected.name} ligger till höger om möbeln. Välj Flytta för att dra den på plats.`);
+  },
   remove: () => {
+    if (!store.selected) return toast("Markera den del du vill ta bort först.");
     const name = store.selected?.name;
     store.removeSelected();
     toast(`${name || "Delen"} togs bort. Ångra tar tillbaka den.`);
@@ -158,7 +165,7 @@ document.addEventListener("keydown", (e) => {
   const key = e.key.toLowerCase();
   if (mod && key === "z") { e.preventDefault(); e.shiftKey ? store.redo() : store.undo(); }
   else if (mod && key === "y") { e.preventDefault(); store.redo(); }
-  else if (mod && key === "d" && store.selected) { e.preventDefault(); store.duplicateSelected(); }
+  else if (mod && key === "d" && store.selected) { e.preventDefault(); actions.duplicate(); }
   else if ((e.key === "Delete" || e.key === "Backspace") && store.selected) { e.preventDefault(); actions.remove(); }
   else if (e.key === "Escape") store.select(null);
 });

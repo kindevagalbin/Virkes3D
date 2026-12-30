@@ -384,7 +384,7 @@ export class Store {
     const copy = normalizePart({
       ...source, id: null,
       name: nextName(source.name, this.project.parts),
-      x: source.x + extents(source)[0] + 50,
+      x: totalBounds(this.project.parts).max[0] + 50, // till höger om möbeln, aldrig dold inuti den
     });
     this.selectedId = copy.id;
     this.update((p) => p.parts.splice(p.parts.indexOf(source) + 1, 0, copy));
