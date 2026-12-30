@@ -32,6 +32,10 @@ Markera en del och välj läge i 3D-vyn. Tryck på samma knapp igen för att st�
 - **Flytta:** dra i en pil för att flytta i en riktning (röd = sidled, grön = höjd, blå = djup), eller i själva delen för att flytta den fritt i ytan du tar tag i. Den snäpper mot golvet och andra delars kanter. Måtten ändras aldrig.
 - **Storlek:** dra i pilarna för att ändra längden, och för skivor även bredden. Motsatt kant ligger still.
 
+## Flera delar samtidigt
+
+Tryck på **Markera flera** och sedan på delarna, i listan eller i 3D-vyn. På dator går det också med Ctrl- eller Skift-klick, och Ctrl+A markerar allt. Flytta, Duplicera, Ta bort och ytbehandling gäller då alla markerade delar. Mått och vinklar ändras på en del i taget.
+
 ## Lutning och kapvinklar
 
 Under **Redigera → Läge** kan delen vridas till valfri vinkel. Under **Kapvinklar** får varje ände en egen vinkel över bredden och tjockleken, räknat från ett rakt kap (0°). **Vågrätt** och **Lodrätt** räknar ut kapet från delens lutning, till exempel för ett lutande ben mot golvet. Längden är alltid längsta måttet, spets till spets, och vinklarna står i kaplistan.

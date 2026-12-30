@@ -175,7 +175,8 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
 
   /* ---------- Delar ---------- */
   let parts = [];
-  let selected = null;
+  let group = []; // alla markerade delar
+  let selected = null; // den markerade delen när det bara är en
   let showDims = true;
   const meshes = new Map(); // id → mesh
 
@@ -199,10 +200,11 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
     return g;
   }
 
-  function sync(project, selectedId) {
+  function sync(project, selectedIds) {
     const countChanged = project.parts.length !== parts.length;
     parts = project.parts;
-    selected = parts.find((p) => p.id === selectedId) ?? null;
+    group = parts.filter((p) => selectedIds.includes(p.id));
+    selected = group.length === 1 ? group[0] : null;
     showDims = project.settings.showDims;
 
     const alive = new Set(parts.map((p) => p.id));
@@ -233,7 +235,7 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
       }
       mesh.position.set(...partCenter(part));
       mesh.rotation.set(...[part.rx, part.ry, part.rz].map(THREE.MathUtils.degToRad), "XYZ");
-      paint(mesh, finishKey(part, project), part === selected);
+      paint(mesh, finishKey(part, project), group.includes(part));
     }
 
     const box = modelBox();
@@ -305,15 +307,16 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
       : cam.position.clone().sub(point).normalize();
 
   function updateHandles() {
+    const bounds = totalBounds(group);
     for (const h of handles) {
-      h.group.visible = Boolean(selected) && h.mode === dragMode && !(h.key === "width" && selected.type === "regel");
+      h.group.visible = h.mode === dragMode
+        && (h.mode === "flytta" ? group.length > 0 : Boolean(selected) && !(h.key === "width" && selected.type === "regel"));
       if (!h.group.visible) continue;
       if (h.mode === "flytta") {
-        const e = extents(selected);
         h.dir.set(0, 0, 0).setComponent(h.axis, 1);
         h.base
-          .set(selected.x + e[0] / 2, selected.y + e[1] / 2, selected.z + e[2] / 2)
-          .addScaledVector(h.dir, e[h.axis] / 2);
+          .set(...bounds.min.map((v, i) => v + bounds.size[i] / 2))
+          .addScaledVector(h.dir, bounds.size[h.axis] / 2);
       } else {
         // Storlekspilarna följer delens egen lutning.
         const reach = h.key === "length" ? Math.abs(endX(selected, h.end, 0, 0)) : selected.width / 2;
@@ -477,15 +480,15 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
     return denominator < 1e-4 ? null : (b * direction.dot(w) - dir.dot(w)) / denominator;
   }
 
-  /** Var på den markerade delen pekaren träffar, eller null. Pekskärm får lite marginal. */
+  /** Var på de markerade delarna pekaren träffar, eller null. Pekskärm får lite marginal. */
   function bodyAt(point, isTouch) {
-    if (dragMode !== "flytta" || !selected) return null;
+    if (dragMode !== "flytta" || !group.length) return null;
     const offsets = [[0, 0]];
     if (isTouch) for (let i = 0; i < 8; i++) offsets.push([14 * Math.cos((i * Math.PI) / 4), 14 * Math.sin((i * Math.PI) / 4)]);
     for (const [dx, dy] of offsets) {
       aim({ x: point.x + dx, y: point.y + dy });
       const hit = raycaster.intersectObjects([...meshes.values()], false)[0];
-      if (hit?.object.userData.id === selected.id) return hit;
+      if (hit && group.some((p) => p.id === hit.object.userData.id)) return hit;
     }
     return null;
   }
@@ -497,7 +500,7 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
     const d = raycaster.ray.direction.toArray().map(Math.abs);
     let axis = n.indexOf(Math.max(...n));
     if (d[axis] < 0.2) axis = d.indexOf(Math.max(...d)); // ytan ses nästan från kanten
-    const move = { id, axis, level: hit.point.getComponent(axis), from: [selected.x, selected.y, selected.z] };
+    const move = { id, axis, level: hit.point.getComponent(axis), from: totalBounds(group).min };
     move.start = planePoint(point, move);
     return move.start && move;
   }
@@ -513,7 +516,7 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
     const point = localPoint(e);
     const isTouch = e.pointerType !== "mouse";
     // I dra-läge på pekskärm får ett finger inte vrida kameran; två fingrar zoomar som vanligt.
-    controls.enableRotate = !(dragMode && isTouch && selected);
+    controls.enableRotate = !(dragMode && isTouch && group.length);
     tap = pointers.size === 1 && e.button === 0 ? { id: e.pointerId, ...point, isTouch } : null;
     if (pointers.size > 1) pendingMove = null; // två fingrar = zooma
     if (drag || pointers.size > 1 || e.button !== 0) return;
@@ -528,7 +531,7 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
     const base = h.base.clone(), dir = h.dir.clone();
     const offset = axisOffset(point, base, dir);
     if (offset === null) return;
-    drag = { id: e.pointerId, handle: h, base, dir, offset, size: selected[h.key], from: [selected.x, selected.y, selected.z] };
+    drag = { id: e.pointerId, handle: h, base, dir, offset, size: selected?.[h.key], from: totalBounds(group).min };
     tap = null;
     stopGlide();
     controls.enabled = false;
@@ -591,7 +594,7 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
     if (tap && e.pointerId === tap.id && e.type === "pointerup") {
       aim(tap);
       const hit = raycaster.intersectObjects([...meshes.values()], false)[0];
-      onSelect(hit ? hit.object.userData.id : null);
+      onSelect(hit ? hit.object.userData.id : null, e.ctrlKey || e.metaKey || e.shiftKey);
     }
     tap = null;
   };
@@ -627,15 +630,15 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
     hidden.forEach((o) => (o.visible = false));
     showDims = true;
     scene.background.set("#ffffff");
-    const selectedMesh = selected && meshes.get(selected.id);
-    if (selectedMesh) paint(selectedMesh, selectedMesh.userData.finish, false);
+    const marked = group.map((p) => meshes.get(p.id));
+    for (const mesh of marked) paint(mesh, mesh.userData.finish, false);
     updateDims(cam, h, (h / 420) * textScale);
     renderer.setPixelRatio(1);
     renderer.setSize(w, h, false);
     renderer.render(scene, cam);
     const url = canvas.toDataURL("image/png"); // måste ske direkt efter render
 
-    if (selectedMesh) paint(selectedMesh, selectedMesh.userData.finish, true);
+    for (const mesh of marked) paint(mesh, mesh.userData.finish, true);
     hidden.forEach((o, i) => (o.visible = before[i]));
     showDims = dimsBefore;
     scene.background.set(BACKGROUND);
@@ -650,14 +653,16 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
   return {
     sync, setView, snapshot,
     fit: () => fit(),
-    /** Visar hela möbeln om den markerade delen hamnat utanför bild. */
+    /** Visar hela möbeln om någon markerad del hamnat utanför bild. */
     reveal() {
-      if (!selected) return;
       camera.updateMatrixWorld();
       const { top, bottom } = getInsets();
-      const center = partCenter(selected);
-      const visible = corners(selected).every((c) => {
-        const p = new THREE.Vector3(...c.map((v, i) => v + center[i])).project(camera);
+      const points = group.flatMap((part) => {
+        const center = partCenter(part);
+        return corners(part).map((c) => c.map((v, i) => v + center[i]));
+      });
+      const visible = points.every((c) => {
+        const p = new THREE.Vector3(...c).project(camera);
         const y = ((1 - p.y) / 2) * height;
         return Math.abs(p.x) <= 1 && p.z < 1 && y >= top && y <= height - bottom;
       });

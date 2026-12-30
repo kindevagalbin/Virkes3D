@@ -192,13 +192,13 @@ export function levelCut(part, end, kind) {
 }
 
 /**
- * Var en del hamnar när den dras till target [x, y, z]. Kanterna snäpper mot
- * andra delars kanter och golvet inom threshold mm, annars mot jämna steg.
- * Axlar som är null i target rörs inte.
+ * Var en grupp av en eller flera delar hamnar när den dras till target
+ * [x, y, z] (gruppens lägsta hörn). Ytterkanterna snäpper mot andra delars
+ * kanter och golvet inom threshold mm, annars mot jämna steg. Axlar som är
+ * null i target rörs inte.
  */
-export function snapMove(part, others, target, { step, threshold }) {
-  const size = extents(part);
-  const current = [part.x, part.y, part.z];
+export function snapMove(moving, others, target, { step, threshold }) {
+  const { min: current, size } = totalBounds(moving);
   const bounds = others.map(partBounds);
   return target.map((wanted, i) => {
     if (wanted === null) return current[i];
@@ -216,6 +216,16 @@ export function snapMove(part, others, target, { step, threshold }) {
     if (i === 1 && current[1] >= 0) best = Math.max(0, best);
     return round(clamp(best, -LIMITS.posMax, LIMITS.posMax));
   });
+}
+
+/** Flyttar en grupp så att dess lägsta hörn hamnar på [x, y, z]. Inbördes läge ändras inte. */
+export function moveGroup(parts, position) {
+  const { min } = totalBounds(parts);
+  const delta = position.map((v, i) => v - min[i]);
+  for (const part of parts) {
+    ["x", "y", "z"].forEach((axis, i) => (part[axis] = round(part[axis] + delta[i])));
+  }
+  return delta.some(Boolean);
 }
 
 /* ---------- Skapa och kontrollera data ---------- */
@@ -298,15 +308,21 @@ export class Store {
   constructor(project = emptyProject(), storage = null) {
     this.project = project;
     this.storage = storage;
-    this.selectedId = null;
+    this.selectedIds = [];
     this.listeners = new Set();
     this.history = [JSON.stringify(project)];
     this.cursor = 0;
     this.saveFailed = false;
   }
 
+  /** Alla markerade delar, i ritningens ordning. */
+  get selection() {
+    return this.project.parts.filter((p) => this.selectedIds.includes(p.id));
+  }
+  /** Den markerade delen när exakt en är markerad, annars null. */
   get selected() {
-    return this.project.parts.find((p) => p.id === this.selectedId) ?? null;
+    const { selection } = this;
+    return selection.length === 1 ? selection[0] : null;
   }
   get canUndo() { return this.cursor > 0; }
   get canRedo() { return this.cursor < this.history.length - 1; }
@@ -314,10 +330,15 @@ export class Store {
   subscribe(fn) { this.listeners.add(fn); }
   emit() { for (const fn of this.listeners) fn(this); }
 
-  select(id) {
-    if (id === this.selectedId) return;
-    this.selectedId = id;
+  /** Markerar en del (id), flera (lista) eller ingen (null). */
+  select(ids) {
+    this.selectedIds = ids === null ? [] : [ids].flat();
     this.emit();
+  }
+  /** Lägger till eller tar bort en del ur markeringen. */
+  toggle(id) {
+    const { selectedIds } = this;
+    this.select(selectedIds.includes(id) ? selectedIds.filter((x) => x !== id) : [...selectedIds, id]);
   }
 
   /**
@@ -343,7 +364,7 @@ export class Store {
   replace(project) {
     this.commit();
     this.project = project;
-    this.selectedId = null;
+    this.selectedIds = [];
     this.commit();
     this.save();
     this.emit();
@@ -355,7 +376,7 @@ export class Store {
     if (target < 0 || target >= this.history.length) return;
     this.cursor = target;
     this.project = JSON.parse(this.history[target]);
-    if (!this.selected) this.selectedId = null;
+    this.selectedIds = this.selection.map((p) => p.id);
     this.save();
     this.emit();
   }
@@ -373,28 +394,34 @@ export class Store {
       name: exists ? nextName(base.name, this.project.parts) : base.name,
       x: bounds ? bounds.max[0] + 100 : 0, // bredvid möbeln, aldrig inuti den
     });
-    this.selectedId = part.id;
+    this.selectedIds = [part.id];
     this.update((p) => p.parts.push(part));
     return part;
   }
 
+  /** Kopierar markerade delar som en grupp, till höger om möbeln så att inget döljs. */
   duplicateSelected() {
-    const source = this.selected;
-    if (!source) return;
-    const copy = normalizePart({
-      ...source, id: null,
-      name: nextName(source.name, this.project.parts),
-      x: totalBounds(this.project.parts).max[0] + 50, // till höger om möbeln, aldrig dold inuti den
-    });
-    this.selectedId = copy.id;
-    this.update((p) => p.parts.splice(p.parts.indexOf(source) + 1, 0, copy));
+    const sources = this.selection;
+    if (!sources.length) return;
+    const { parts } = this.project;
+    const shift = totalBounds(parts).max[0] + 50 - totalBounds(sources).min[0];
+    const copies = [];
+    for (const source of sources) {
+      copies.push(normalizePart({
+        ...source, id: null,
+        name: nextName(source.name, [...parts, ...copies]),
+        x: source.x + shift,
+      }));
+    }
+    this.selectedIds = copies.map((c) => c.id);
+    this.update((p) => p.parts.splice(p.parts.indexOf(sources.at(-1)) + 1, 0, ...copies));
   }
 
   removeSelected() {
-    const part = this.selected;
-    if (!part) return;
-    this.selectedId = null;
-    this.update((p) => p.parts.splice(p.parts.indexOf(part), 1));
+    const gone = new Set(this.selection);
+    if (!gone.size) return;
+    this.selectedIds = [];
+    this.update((p) => (p.parts = p.parts.filter((part) => !gone.has(part))));
   }
 
   /* Lagring */

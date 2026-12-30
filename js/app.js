@@ -1,5 +1,5 @@
 /** Startpunkt: kopplar ihop lager, 3D-vy, paneler och knappar. */
-import { Store, loadSaved, normalizeProject, emptyProject, resizePart, snapMove, formatNumber } from "./model.js";
+import { Store, loadSaved, normalizeProject, emptyProject, resizePart, snapMove, moveGroup, formatNumber } from "./model.js";
 import { createScene } from "./scene.js";
 import { initUI, isMobile, setDrawer, setTab, toast } from "./ui.js";
 import { exampleProject } from "./example.js";
@@ -11,13 +11,26 @@ let storage = null;
 try { storage = window.localStorage; } catch { /* blockerad av webbläsaren */ }
 
 const store = new Store(loadSaved(storage) ?? emptyProject(), storage);
-initUI(store);
+initUI(store, pick);
+
+/* ---------- Markering ---------- */
+let multi = false; // "Markera flera": varje tryck lägger till eller tar bort
+function pick(id, additive = false) {
+  if (id === null) {
+    if (!multi && !additive) store.select(null);
+  } else if (multi || additive) store.toggle(id);
+  else store.select(id);
+}
+function setMulti(on) {
+  multi = on;
+  for (const b of document.querySelectorAll("[data-action=multi]")) b.setAttribute("aria-pressed", String(on));
+}
 
 /* ---------- 3D-vy ---------- */
 let scene = null;
 try {
   scene = createScene($("#viewport"), {
-    onSelect: (id) => store.select(id),
+    onSelect: pick,
     onResize: (key, size, end) => {
       const { step } = store.project.settings;
       const snapped = Math.max(step, Math.round(size / step) * step);
@@ -26,11 +39,11 @@ try {
       }
     },
     onMove: (target, threshold) => {
-      const part = store.selected;
-      if (!part) return;
-      const others = store.project.parts.filter((p) => p !== part);
-      const [x, y, z] = snapMove(part, others, target, { step: store.project.settings.step, threshold });
-      if (x !== part.x || y !== part.y || z !== part.z) store.update(() => Object.assign(part, { x, y, z }), false);
+      const moving = store.selection;
+      if (!moving.length) return;
+      const others = store.project.parts.filter((p) => !moving.includes(p));
+      const [x, y, z] = snapMove(moving, others, target, { step: store.project.settings.step, threshold });
+      store.update(() => moveGroup(moving, [x, y, z]), false);
       // Visa läget medan man drar; måtten kommer tillbaka när man släpper.
       $("#chip-dims").textContent = `X ${formatNumber(x)}  Y ${formatNumber(y)}  Z ${formatNumber(z)} mm`;
     },
@@ -45,8 +58,8 @@ try {
       $("#chip-hint").hidden = !scene?.lengthIsEndOn;
     },
   });
-  store.subscribe(() => scene.sync(store.project, store.selectedId));
-  scene.sync(store.project, store.selectedId);
+  store.subscribe(() => scene.sync(store.project, store.selectedIds));
+  scene.sync(store.project, store.selectedIds);
   scene.fit();
 } catch (err) {
   console.error(err);
@@ -91,7 +104,11 @@ for (const b of document.querySelectorAll("[data-mode]")) {
   b.addEventListener("click", () => {
     dragMode = b.dataset.mode === dragMode ? null : b.dataset.mode; // samma knapp igen stänger av
     applyModes();
-    if (dragMode) toast(store.selected ? MODE_HELP[dragMode] : "Markera en del så visas pilarna.");
+    if (!dragMode) return;
+    const count = store.selection.length;
+    if (!count) toast("Markera en del så visas pilarna.");
+    else if (count > 1) toast(dragMode === "flytta" ? "Dra i pilarna eller i någon av delarna för att flytta alla." : "Storlek ändras på en del i taget. Markera bara en del.");
+    else toast(MODE_HELP[dragMode]);
   });
 }
 applyModes();
@@ -108,17 +125,27 @@ const actions = {
   "add-regel": add("regel"),
   "add-skiva": add("skiva"),
   duplicate: () => {
-    if (!store.selected) return toast("Markera den del du vill kopiera först.");
+    if (!store.selection.length) return toast("Markera den del du vill kopiera först.");
     store.duplicateSelected();
     scene?.reveal();
-    toast(`${store.selected.name} ligger till höger om möbeln. Välj Flytta för att dra den på plats.`);
+    toast(store.selected
+      ? `${store.selected.name} ligger till höger om möbeln. Välj Flytta för att dra den på plats.`
+      : `${store.selection.length} kopior ligger till höger om möbeln. Välj Flytta för att dra dem på plats.`);
   },
   remove: () => {
-    if (!store.selected) return toast("Markera den del du vill ta bort först.");
-    const name = store.selected?.name;
+    const { selection } = store;
+    if (!selection.length) return toast("Markera den del du vill ta bort först.");
     store.removeSelected();
-    toast(`${name || "Delen"} togs bort. Ångra tar tillbaka den.`);
+    toast(selection.length > 1
+      ? `${selection.length} delar togs bort. Ångra tar tillbaka dem.`
+      : `${selection[0].name || "Delen"} togs bort. Ångra tar tillbaka den.`);
   },
+  multi: () => {
+    setMulti(!multi);
+    if (multi) toast("Tryck på delarna du vill markera, i listan eller i 3D-vyn.");
+  },
+  "select-all": () => store.select(store.project.parts.map((p) => p.id)),
+  deselect: () => { setMulti(false); store.select(null); },
   "edit-selected": () => setTab("redigera"),
   "drawer-size": () => setDrawer(document.body.dataset.drawer === "tall" ? "half" : "tall"),
   lock: () => { locked = !locked; applyModes(); },
@@ -142,6 +169,7 @@ document.addEventListener("click", (e) => {
 
 function replaceProject(project, message) {
   const hadParts = store.project.parts.length > 0;
+  setMulti(false);
   store.replace(project);
   scene?.fit();
   toast(hadParts ? `${message} Ångra tar tillbaka den förra ritningen.` : message);
@@ -165,9 +193,10 @@ document.addEventListener("keydown", (e) => {
   const key = e.key.toLowerCase();
   if (mod && key === "z") { e.preventDefault(); e.shiftKey ? store.redo() : store.undo(); }
   else if (mod && key === "y") { e.preventDefault(); store.redo(); }
-  else if (mod && key === "d" && store.selected) { e.preventDefault(); actions.duplicate(); }
-  else if ((e.key === "Delete" || e.key === "Backspace") && store.selected) { e.preventDefault(); actions.remove(); }
-  else if (e.key === "Escape") store.select(null);
+  else if (mod && key === "d" && store.selection.length) { e.preventDefault(); actions.duplicate(); }
+  else if ((e.key === "Delete" || e.key === "Backspace") && store.selection.length) { e.preventDefault(); actions.remove(); }
+  else if (mod && key === "a") { e.preventDefault(); actions["select-all"](); }
+  else if (e.key === "Escape") actions.deselect();
 });
 
 window.virkes3d = { store, scene }; // för felsökning och webbläsartester

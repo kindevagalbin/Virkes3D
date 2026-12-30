@@ -1,6 +1,6 @@
 /** Paneler, formulär och flikar. Läser från och skriver till Store. */
 import {
-  TYPES, LIMITS, rotationMatrix, turn, levelCut, cutsFit, endName, CUT_MAX,
+  TYPES, LIMITS, rotationMatrix, turn, levelCut, cutsFit, endName, CUT_MAX, moveGroup, totalBounds,
   parseNumber, formatInput, formatNumber as f, round,
 } from "./model.js";
 import { FINISHES, finishKey } from "./finishes.js";
@@ -215,7 +215,7 @@ function initEditForm(store) {
   return () => {
     const part = store.selected;
     form.hidden = !part;
-    $("#edit-empty").hidden = Boolean(part);
+    $("#edit-empty").hidden = store.selection.length > 0;
     if (!part) return;
     if (document.activeElement !== name || name.dataset.id !== part.id) name.value = part.name;
     name.dataset.id = part.id;
@@ -250,8 +250,37 @@ function initEditForm(store) {
   };
 }
 
+/* ---------- Flera markerade delar ---------- */
+function initGroupForm(store) {
+  const form = $("#group-form");
+  const title = el("h3");
+  const field = (i, label) =>
+    numberField({
+      label, min: -LIMITS.posMax, max: LIMITS.posMax, signed: true,
+      getStep: () => store.project.settings.step,
+      get: () => totalBounds(store.selection)?.min[i] ?? 0,
+      set: (v, c) => {
+        if (!store.selection.length) return;
+        const target = [...totalBounds(store.selection).min];
+        target[i] = v;
+        store.update(() => moveGroup(store.selection, target), c);
+      },
+      commit: () => { store.commit(); store.emit(); },
+    });
+  const fields = [field(0, "X, från vänster"), field(1, "Y, från golvet"), field(2, "Z, från baksidan")];
+  form.append(title, ...fields.map((x) => x.node),
+    el("p", { className: "hint" }, "Positionen gäller gruppens ytterhörn, och delarna behåller sina lägen inbördes. Markera en ensam del för att ändra mått och vinklar."));
+  return () => {
+    const count = store.selection.length;
+    form.hidden = count < 2;
+    if (count < 2) return;
+    title.textContent = `Flytta ${count} delar`;
+    for (const x of fields) x.sync();
+  };
+}
+
 /* ---------- Dellista ---------- */
-function initPartList(store) {
+function initPartList(store, pick) {
   const list = $("#part-list");
   let lastSelected = null;
   return () => {
@@ -267,17 +296,17 @@ function initPartList(store) {
       if (!row) {
         row = el("li");
         row.partButton = el("button", { type: "button" }, el("strong"), el("span"));
-        row.partButton.addEventListener("click", () => store.select(row.partId));
+        row.partButton.addEventListener("click", (e) => pick(row.partId, e.ctrlKey || e.metaKey || e.shiftKey));
         row.append(row.partButton);
         list.append(row);
       }
       row.partId = part.id;
-      row.partButton.setAttribute("aria-pressed", String(part.id === store.selectedId));
+      row.partButton.setAttribute("aria-pressed", String(store.selectedIds.includes(part.id)));
       row.partButton.children[0].textContent = part.name.trim() || "Namnlös del";
       row.partButton.children[1].textContent = dimsText(part);
     });
-    if (store.selectedId !== lastSelected) {
-      lastSelected = store.selectedId;
+    if (store.selectedIds.at(-1) !== lastSelected) {
+      lastSelected = store.selectedIds.at(-1);
       const row = [...list.children].find((r) => r.partId === lastSelected);
       row?.scrollIntoView({ block: "nearest" });
     }
@@ -309,6 +338,11 @@ function initCutlist(store) {
 }
 
 /* ---------- Ytbehandling och inställningar ---------- */
+/** Ytan på de markerade delarna om alla har samma, annars null. */
+function commonFinish(store) {
+  const keys = new Set(store.selection.map((p) => finishKey(p, store.project)));
+  return keys.size === 1 ? [...keys][0] : null;
+}
 function initMore(store) {
   const target = () => $("input[name=finish-target]:checked").value;
   const buttons = Object.entries(FINISHES).map(([key, x]) => {
@@ -319,8 +353,8 @@ function initMore(store) {
     const b = el("button", { type: "button" }, swatch, x.label);
     b.addEventListener("click", () => {
       if (target() === "part") {
-        if (!store.selected) return toast("Markera en del först.");
-        store.update(() => (store.selected.finish = key));
+        if (!store.selection.length) return toast("Markera en del först.");
+        store.update(() => { for (const part of store.selection) part.finish = key; });
       } else {
         store.update((p) => {
           p.finish = key;
@@ -337,7 +371,7 @@ function initMore(store) {
   showDims.addEventListener("change", () => store.update((p) => (p.settings.showDims = showDims.checked)));
 
   const refresh = () => {
-    const current = target() === "part" ? store.selected && finishKey(store.selected, store.project) : store.project.finish;
+    const current = target() === "part" ? commonFinish(store) : store.project.finish;
     for (const b of buttons) b.setAttribute("aria-pressed", String(b.finishKey === current));
     step.value = String(store.project.settings.step);
     showDims.checked = store.project.settings.showDims;
@@ -347,9 +381,9 @@ function initMore(store) {
 }
 
 /* ---------- Allt tillsammans ---------- */
-export function initUI(store) {
+export function initUI(store, pick) {
   initTabs();
-  const refreshers = [initPartList(store), initEditForm(store), initCutlist(store), initMore(store)];
+  const refreshers = [initPartList(store, pick), initEditForm(store), initGroupForm(store), initCutlist(store), initMore(store)];
   const projectName = $("#project-name");
   projectName.addEventListener("input", () => store.update((p) => (p.name = projectName.value), false));
   projectName.addEventListener("change", () => { store.commit(); store.emit(); });
@@ -359,7 +393,7 @@ export function initUI(store) {
   const refresh = () => {
     for (const fn of refreshers) fn();
     if (document.activeElement !== projectName) projectName.value = store.project.name;
-    const { selected } = store;
+    const { selected, selection } = store;
     const has = store.project.parts.length > 0;
     for (const [action, enabled] of [
       ["undo", store.canUndo], ["redo", store.canRedo],
@@ -369,10 +403,16 @@ export function initUI(store) {
     }
     // Går att trycka på även utan markerad del: då förklarar appen vad som saknas.
     for (const b of document.querySelectorAll("[data-action=duplicate], [data-action=remove]")) {
-      b.classList.toggle("dimmed", !selected);
+      b.classList.toggle("dimmed", !selection.length);
     }
     $("#empty-state").hidden = has;
-    $("#selection-chip").hidden = !selected;
+    $("#selection-chip").hidden = !selection.length;
+    $("#selection-chip [data-action=deselect]").hidden = selection.length < 2;
+    if (selection.length > 1) {
+      const [w, h, d] = totalBounds(selection).size;
+      $("#chip-name").textContent = `${selection.length} delar markerade`;
+      $("#chip-dims").textContent = `${f(w)} × ${f(d)} × ${f(h)} mm`;
+    }
     if (selected) {
       $("#chip-name").textContent = selected.name.trim() || "Namnlös del";
       $("#chip-dims").textContent = `${dimsText(selected)} mm`;

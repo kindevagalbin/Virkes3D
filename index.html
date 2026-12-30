@@ -50,6 +50,7 @@
     <svg id="axis-gizmo" class="axis-gizmo" viewBox="-40 -40 80 80" role="img" aria-label="Axlar: X bredd, Y höjd, Z djup"></svg>
     <div id="selection-chip" class="selection-chip" hidden>
       <div><strong id="chip-name"></strong><span id="chip-dims"></span><em id="chip-hint" hidden>Vrid vyn för att dra i längden</em></div>
+      <button type="button" data-action="deselect" hidden>Avmarkera</button>
       <button type="button" class="mobile-only" data-action="edit-selected">Redigera</button>
     </div>
     <div id="empty-state" class="empty-state" hidden>
@@ -80,6 +81,8 @@
           <button type="button" class="primary" data-action="add-skiva">Lägg till skivmaterial</button>
           <button type="button" data-action="duplicate">Duplicera</button>
           <button type="button" class="danger" data-action="remove">Ta bort</button>
+          <button type="button" data-action="multi" aria-pressed="false">Markera flera</button>
+          <button type="button" data-action="select-all">Markera alla</button>
         </div>
         <ul id="part-list" class="part-list"></ul>
       </section>
@@ -90,6 +93,7 @@
           <button type="button" data-action="duplicate">Duplicera</button>
           <button type="button" class="danger" data-action="remove">Ta bort</button>
         </div>
+        <form id="group-form" hidden autocomplete="off" onsubmit="return false"></form>
         <form id="edit-form" hidden autocomplete="off"></form>
       </section>
 
@@ -104,7 +108,7 @@
         <h2>Ytbehandling</h2>
         <div class="segmented" role="radiogroup" aria-label="Använd på">
           <label><input type="radio" name="finish-target" value="all" checked><span>Hela möbeln</span></label>
-          <label><input type="radio" name="finish-target" value="part"><span>Markerad del</span></label>
+          <label><input type="radio" name="finish-target" value="part"><span>Markerade delar</span></label>
         </div>
         <div id="finish-swatches" class="swatches"></div>
 

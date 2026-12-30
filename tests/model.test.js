@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  Store, normalizePart, normalizeProject, extents, partBounds, totalBounds, resizePart, snapMove, corners, partCenter, levelCut, cutsFit, endName,
+  Store, normalizePart, normalizeProject, extents, partBounds, totalBounds, resizePart, snapMove, moveGroup, corners, partCenter, levelCut, cutsFit, endName,
   parseNumber, formatInput, nextName, loadSaved, STORAGE_KEY,
 } from "../js/model.js";
 import { buildCutlist, cutText } from "../js/cutlist.js";
@@ -42,10 +42,10 @@ test("flytta: snäpper mot kanter och golv, annars mot steg", () => {
   const other = board({ x: 100, y: 0, z: 0 }); // x 100–600, y 0–18, z 0–300
   const part = board({ length: 200, width: 50 });
   const opts = { step: 5, threshold: 8 };
-  assert.deepEqual(snapMove(part, [other], [604, null, 152], opts), [600, 0, 150]); // vänsterkant mot högerkant
-  assert.deepEqual(snapMove(part, [other], [-97, 21, null], opts), [-100, 18, 0]); // högerkant mot vänsterkant, ovanpå
-  assert.deepEqual(snapMove(part, [], [33, -40, null], opts), [35, 0, 0]); // inte genom golvet
-  assert.deepEqual(snapMove(board({ y: -50 }), [], [0, -40, null], opts), [0, -40, 0]);
+  assert.deepEqual(snapMove([part], [other], [604, null, 152], opts), [600, 0, 150]); // vänsterkant mot högerkant
+  assert.deepEqual(snapMove([part], [other], [-97, 21, null], opts), [-100, 18, 0]); // högerkant mot vänsterkant, ovanpå
+  assert.deepEqual(snapMove([part], [], [33, -40, null], opts), [35, 0, 0]); // inte genom golvet
+  assert.deepEqual(snapMove([board({ y: -50 })], [], [0, -40, null], opts), [0, -40, 0]);
 });
 
 const near = (a, b, eps = 0.02) => assert.ok(Math.abs(a - b) < eps, `${a} ≠ ${b}`);
@@ -177,4 +177,32 @@ test("ångra, gör om och autosparning", () => {
 
 test("namn på kopior", () => {
   assert.equal(nextName("Ben", [{ name: "Ben" }, { name: "Ben 2" }]), "Ben 3");
+});
+
+test("flera delar: flyttas, dupliceras och tas bort som en grupp", () => {
+  const store = new Store(exampleProject());
+  const ids = store.project.parts.slice(0, 3).map((p) => p.id);
+  store.select(ids);
+  assert.equal(store.selected, null);
+  const before = store.selection.map((p) => [p.x, p.y, p.z]);
+  // Gruppens ytterkant snäpper, inte varje del för sig.
+  const other = board({ x: 1000 });
+  assert.deepEqual(snapMove(store.selection, [other], [546, null, null], { step: 5, threshold: 8 }), [550, 0, 0]);
+  store.update(() => moveGroup(store.selection, [100, 20, 0]));
+  store.selection.forEach((p, i) => assert.deepEqual([p.x, p.y, p.z], [before[i][0] + 100, before[i][1] + 20, before[i][2]]));
+  store.undo();
+  assert.deepEqual(store.selection.map((p) => [p.x, p.y, p.z]), before);
+
+  store.duplicateSelected();
+  assert.equal(store.project.parts.length, 12);
+  assert.deepEqual(store.selection.map((p) => p.x), [500, 932, 500]); // samma inbördes läge
+  assert.equal(new Set(store.project.parts.map((p) => p.name)).size, 12);
+  store.removeSelected();
+  assert.equal(store.project.parts.length, 9);
+  store.undo();
+  assert.equal(store.project.parts.length, 12);
+  store.toggle(ids[0]);
+  store.toggle(ids[1]);
+  store.toggle(ids[0]);
+  assert.equal(store.selected.id, ids[1]);
 });
