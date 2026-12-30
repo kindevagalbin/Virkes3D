@@ -2,11 +2,13 @@
 import { LIMITS, formatNumber as f, round } from "./model.js";
 import { el, materialTitle } from "./cutlist-view.js";
 import { numberField, toast, isMobile, setDrawer } from "./ui.js";
-import { planMaterials, planFor, editPlan, placedSize, snapPlace } from "./cutplan.js";
+import { planMaterials, planFor, editPlan, placedSize, snapPlace, turnPiece } from "./cutplan.js";
 
 const $ = (selector) => document.querySelector(selector);
 const PAD = 14, HEAD = 26, WOOD_HEIGHT = 42;
 const ZOOMS = [1, 1.5, 2.2, 3.2];
+const DIRECTIONS = [["langs", "Längs"], ["tvars", "Tvärs"], ["fri", "Blandat"]];
+let grainId = 0; // varje bild behöver ett eget mönster, annars tappas det i utskriften
 
 function svgEl(tag, attrs = {}, ...children) {
   const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -17,15 +19,16 @@ function svgEl(tag, attrs = {}, ...children) {
 
 /* ---------- Ritning (skärm och utskrift) ---------- */
 
-/** Text som får plats i rutan: namn och mått, bara namn, eller bara numret. */
-function pieceLabel(piece, isWood, w, h) {
+/** Text som får plats i rutan. Den följer delens längd, så att det syns hur delen är vriden. */
+function pieceLabel(piece, isWood, w, h, turned) {
   const name = `${piece.nr} ${piece.name}`;
   const dims = isWood ? f(piece.length) : `${f(piece.length)} × ${f(piece.width)}`;
   const wide = (text) => text.length * 7.2 + 8;
   for (const lines of [[name, dims], [name], [String(piece.nr)]]) {
     const needW = Math.max(...lines.map(wide)), needH = lines.length * 16 + 2;
-    const flat = needW <= w && needH <= h;
-    if (!flat && !(needW <= h && needH <= w)) continue;
+    const flatFits = needW <= w && needH <= h, uprightFits = needW <= h && needH <= w;
+    if (!flatFits && !uprightFits) continue;
+    const flat = turned ? !uprightFits : flatFits;
     const text = svgEl("text", { transform: `translate(${w / 2} ${h / 2})${flat ? "" : " rotate(-90)"}` });
     lines.forEach((line, i) => text.append(svgEl("tspan", { x: 0, y: (i - (lines.length - 1) / 2) * 16, class: i ? "dims" : null }, line)));
     return text;
@@ -38,14 +41,18 @@ function drawPlan(material, plan, width, { active = null, boards = plan.boards, 
   const isWood = material.type === "regel";
   const inner = width - 2 * PAD;
   const loose = unplaced.map((piece) => {
-    const [l, w] = placedSize(piece, plan.places.get(piece.id)?.turned);
+    const [l, w] = placedSize(piece, plan.turnedOf(piece));
     return { piece, l, w };
   });
-  const scale = inner / Math.max(...plan.boards.map((b) => b.length), ...plan.unplaced.map((p) => placedSize(p, plan.places.get(p.id)?.turned)[0]));
+  const scale = inner / Math.max(...plan.boards.map((b) => b.length), ...plan.unplaced.map((p) => placedSize(p, plan.turnedOf(p))[0]));
   const high = (mm) => (isWood ? WOOD_HEIGHT : mm * scale);
   const svg = svgEl("svg", { class: "plan-svg", width });
   const spots = [];
   let y = PAD;
+  const grain = `adring-${++grainId}`;
+  svg.append(svgEl("defs", {}, svgEl("pattern", { id: grain, width: 90, height: 14, patternUnits: "userSpaceOnUse" },
+    svgEl("path", { class: "grain", d: "M0 3H58M70 3H90M0 8H22M34 8H90M0 12H74" }))));
+  const grainRect = (attrs) => svgEl("rect", { ...attrs, fill: `url(#${grain})`, stroke: "none", "pointer-events": "none" });
 
   const drawPiece = (piece, l, w, x, top) => {
     const pw = l * scale, ph = high(w);
@@ -54,7 +61,8 @@ function drawPlan(material, plan, width, { active = null, boards = plan.boards, 
       transform: `translate(${x} ${top})`, "data-id": piece.id, tabindex: 0, role: "button",
       "aria-pressed": String(piece.id === active),
       "aria-label": `${piece.nr} ${piece.name}, ${f(piece.length)} × ${f(piece.width)} mm`,
-    }, svgEl("rect", { width: pw, height: ph }), pieceLabel(piece, isWood, pw, ph));
+    }, svgEl("rect", { class: "wood", width: pw, height: ph }), grainRect({ width: pw, height: ph }),
+    pieceLabel(piece, isWood, pw, ph, plan.turnedOf(piece)));
     svg.append(node);
   };
 
@@ -64,7 +72,8 @@ function drawPlan(material, plan, width, { active = null, boards = plan.boards, 
     svg.append(
       svgEl("text", { class: "board-title", x: PAD, y: y + 12 },
         `${kind} ${plan.boards.indexOf(board) + 1} av ${plan.boards.length}: ${f(board.length)}${isWood ? "" : ` × ${f(board.width)}`} mm`),
-      svgEl("rect", { class: "board", x: PAD, y: y + HEAD - 4, width: board.length * scale, height: h }));
+      svgEl("rect", { class: "board", x: PAD, y: y + HEAD - 4, width: board.length * scale, height: h }),
+      grainRect({ x: PAD, y: y + HEAD - 4, width: board.length * scale, height: h }));
     const top = y + HEAD - 4;
     spots.push({ board, x: PAD, y: top, w: board.length * scale, h });
     for (const o of plan.laid) if (o.board === board) drawPiece(o.piece, o.l, o.w, PAD + o.place.x * scale, top + (isWood ? 0 : o.place.y * scale));
@@ -101,6 +110,7 @@ function verdict(material, plan) {
     return `Räcker. ${material.pieces.length === 1 ? "Delen" : `Alla ${material.pieces.length} delar`} får plats.`
       + (spare ? ` ${isWood ? plural(spare, "regel", "reglar") : plural(spare, "skiva", "skivor")} används inte.` : "");
   }
+  if (plan.turnHelps) return `${plan.tooBig.map((p) => p.name).join(", ")} får bara plats om ${plan.tooBig.length > 1 ? "de" : "den"} vrids. Tryck på delen på skissen och välj Vrid.`;
   if (plan.tooBig.length) return `Räcker inte. ${plan.tooBig.map((p) => p.name).join(", ")} är större än ${isWood ? "reglarna" : "skivorna"} du köper.`;
   if (plan.need > plan.have) return `Räcker inte. Det saknas ${f(Math.max(0.01, plan.need - plan.have), 2)} ${isWood ? "m" : "m²"} material.`;
   if (plan.isAuto) return `${plural(plan.unplaced.length, "del fick", "delar fick")} inte plats, trots att ${isWood ? "längden" : "ytan"} räcker på pappret.`;
@@ -167,12 +177,21 @@ export function initCutPlan(store) {
       set: (v, c) => store.update((p) => (p.cutPlan.kerf = v), c),
     }),
   ];
-  const grain = el("input", { type: "checkbox", id: "keep-grain" });
-  grain.addEventListener("change", () => store.update((p) => (p.cutPlan.keepGrain = grain.checked)));
+  const directions = DIRECTIONS.map(([value, label]) => {
+    const b = button(label, () => {
+      edit((entry) => { entry.direction = value; entry.turns = {}; entry.places = null; });
+      toast(value === "fri" ? "Delarna vrids så att de tar minst plats." : `Alla delar ligger ${value === "langs" ? "längs med" : "tvärs över"} ådringen.`);
+    });
+    b.value = value;
+    return b;
+  });
+  const directionBox = el("div", { className: "tool-group" },
+    el("div", { className: "direction-buttons", role: "group", ariaLabel: "Delarnas riktning mot ådringen" }, ...directions),
+    el("p", { className: "hint" }, "Längs: delarnas längd följer ådringen, som går längs skivans längd. Tryck på en del på skissen för att vrida bara den. Blandat sparar material men ger ådring åt olika håll."));
   const content = el("div", { className: "tool-group" },
     materialList, verdictBox,
     el("h3", {}, "Det här köper du"), stockBox,
-    el("h3", {}, "Utläggning"),
+    el("h3", {}, "Riktning och utläggning"), directionBox,
     button("Lägg ut automatiskt", () => {
       const { material } = current();
       if (!material) return;
@@ -180,7 +199,6 @@ export function initCutPlan(store) {
       toast("Delarna är utlagda automatiskt.");
     }),
     common[0].node,
-    el("label", { className: "row check" }, el("span", {}, "Behåll fiberriktningen (vrid inte skivdelar)"), grain),
     el("p", { className: "hint" }, "Dra delarna på skissen för att lägga dem själv. De fäster mot kanter och lämnar plats för sågspåret. Delar med kapvinkel ritas med sin största längd."));
   const empty = el("p", { className: "hint" }, "Kapskissen ritas när du har lagt till delar.");
   panel.append(empty, content);
@@ -239,6 +257,7 @@ export function initCutPlan(store) {
     const piece = material?.pieces.find((p) => p.id === active) ?? null;
     if (!piece) active = null;
     $("#plan-chip").hidden = !piece;
+    $("#plan-tip").hidden = true;
     if (!material) {
       drawing = null;
       canvas.replaceChildren(el("p", { className: "plan-empty" }, "Lägg till delar under fliken Delar, så visas skivorna och reglarna här."));
@@ -260,7 +279,11 @@ export function initCutPlan(store) {
         : "");
     buildFields(material, plan.stock);
     for (const x of [...fields, ...common]) x.sync();
-    grain.checked = store.project.cutPlan.keepGrain;
+    const isSheet = material.type === "skiva";
+    directionBox.hidden = !isSheet;
+    for (const b of directions) b.setAttribute("aria-pressed", String(b.value === plan.direction));
+    $("#plan-tip").hidden = Boolean(piece);
+    $("#plan-tip").textContent = isSheet ? "Tryck på en del för att vrida den, eller dra den dit du vill." : "Dra delarna dit du vill ha dem.";
     if (piece) {
       $("#plan-chip strong").textContent = `${piece.nr} ${piece.name}`;
       $("#plan-chip span").textContent = `${f(piece.length)} × ${f(piece.width)} mm`;
@@ -275,21 +298,17 @@ export function initCutPlan(store) {
     store.update((p) => {
       const { material } = current();
       const entry = editPlan(p, material, { freeze: true });
-      entry.places[id] = change(entry.places[id] ?? { stock: null, n: 0, x: 0, y: 0, turned: false });
+      entry.places[id] = change(entry.places[id] ?? { stock: null, n: 0, x: 0, y: 0, turned: planFor(p, material).turnedOf({ id }) });
     });
   }
   const aside = (id) => put(id, (place) => ({ ...place, stock: null, n: 0, x: 0, y: 0 }));
-  function turnPiece(id) {
-    const { material, plan } = drawing;
+  function turn(id) {
+    const { material } = drawing;
     if (material.type === "regel") return;
-    const piece = material.pieces.find((p) => p.id === id);
-    put(id, (place) => {
-      const [l, w] = placedSize(piece, place.turned);
-      const next = { ...place, turned: !place.turned };
-      if (!plan.boards.some((b) => b.stock === place.stock && b.n === place.n)) return next;
-      // Vrid runt mitten, men håll delen kvar på skivan.
-      return snapPlace(plan, store.project.cutPlan.kerf, piece, { ...next, x: place.x + (l - w) / 2, y: place.y + (w - l) / 2 }, 0);
-    });
+    let fits = true;
+    store.update((p) => (fits = turnPiece(p, material, id)));
+    if (!fits) toast("Delen är vriden, men det finns ingen ledig plats för den åt det hållet.");
+    canvas.querySelector(".active")?.scrollIntoView({ block: "nearest" });
   }
 
   /* Dra med finger eller mus */
@@ -302,11 +321,10 @@ export function initCutPlan(store) {
     const box = node.getBoundingClientRect(), svgBox = drawing.svg.getBoundingClientRect();
     const id = node.dataset.id;
     const piece = drawing.material.pieces.find((p) => p.id === id);
-    const at = drawing.plan.places.get(id);
     drag = {
       id, piece, node, pointer: e.pointerId, x: e.clientX, y: e.clientY, moved: false, target: null,
       grabX: e.clientX - box.left, grabY: e.clientY - box.top,
-      turned: at?.turned ?? false, threshold: (e.pointerType === "touch" ? 14 : 8) / drawing.scale, svgBox,
+      turned: drawing.plan.turnedOf(piece), threshold: (e.pointerType === "touch" ? 14 : 8) / drawing.scale, svgBox,
     };
     canvas.setPointerCapture(e.pointerId);
   });
@@ -374,7 +392,7 @@ export function initCutPlan(store) {
     const step = store.project.settings.step;
     const arrows = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
     if (e.key === "Enter" || e.key === " ") { active = id; refresh(); }
-    else if (e.key.toLowerCase() === "r") { active = id; turnPiece(id); }
+    else if (e.key.toLowerCase() === "r") { active = id; turn(id); }
     else if (e.key === "Delete" || e.key === "Backspace") { active = id; aside(id); }
     else if (arrows[e.key] && drawing.plan.laid.some((o) => o.piece.id === id)) {
       active = id;
@@ -387,7 +405,7 @@ export function initCutPlan(store) {
     e.stopPropagation();
   });
 
-  $("#plan-turn").addEventListener("click", () => active && turnPiece(active));
+  $("#plan-turn").addEventListener("click", () => active && turn(active));
   $("#plan-aside").addEventListener("click", () => active && aside(active));
   const setZoom = (next) => {
     zoom = Math.max(0, Math.min(ZOOMS.length - 1, next));

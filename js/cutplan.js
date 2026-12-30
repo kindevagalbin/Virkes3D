@@ -5,6 +5,9 @@
  * Varje material (t.ex. "skiva:18" eller "regel:45x95") har rader med det man
  * köper. places är null så länge appen lägger ut delarna själv; så fort man
  * flyttar en del sparas allas lägen och ändras bara av användaren.
+ *
+ * Skivans ådring antas gå längs skivans längd. direction styr hur delarna
+ * ligger mot den, och turns har de delar som användaren har vridit själv.
  */
 import { materialOf, compareMaterials } from "./cutlist.js";
 import { round, LIMITS } from "./model.js";
@@ -26,6 +29,13 @@ export function planMaterials(parts) {
 
 /** Mått på delen som den ligger på skivan. */
 export const placedSize = (piece, turned) => (turned ? [piece.width, piece.length] : [piece.length, piece.width]);
+
+/** Tillåtna lägen för en del: [false] = längden längs skivan, [true] = tvärs över. */
+function waysFor(material, { direction, turns }, piece) {
+  if (material.type === "regel") return [false];
+  if (Object.hasOwn(turns, piece.id)) return [turns[piece.id]];
+  return { langs: [false], tvars: [true], fri: [false, true] }[direction];
+}
 
 /** Raderna man köper → en post per skiva/regel. */
 const expand = (stock, material) =>
@@ -110,14 +120,14 @@ const SPLITS = [
  * Skivor: provar flera ordningar och tar den bästa. Varje snitt går rakt igenom
  * biten man sågar i, så att skissen går att såga med sänksåg eller klyvsåg.
  */
-function packSheets(pieces, boards, kerf, canTurn) {
+function packSheets(pieces, boards, kerf, ways) {
   const area = new Map(pieces.map((p) => [p.id, p.length * p.width]));
   let best = null;
   const orders = pieces.length > 120 ? ORDERS.slice(0, 2) : ORDERS;
   for (const order of orders) {
     const sorted = [...pieces].sort((a, b) => order(b) - order(a) || a.nr - b.nr);
     for (const fit of FITS) for (const split of SPLITS) {
-      const places = packOnce(sorted, boards, kerf, canTurn, fit, split);
+      const places = packOnce(sorted, boards, kerf, ways, fit, split);
       const placed = [...places.keys()].reduce((sum, id) => sum + area.get(id), 0);
       const used = new Set([...places.values()].map((p) => `${p.stock}/${p.n}`)).size;
       if (!best || placed > best.placed + EPS || (placed > best.placed - EPS && used < best.used)) best = { places, placed, used };
@@ -126,14 +136,14 @@ function packSheets(pieces, boards, kerf, canTurn) {
   return best.places;
 }
 
-function packOnce(sorted, boards, kerf, canTurn, fit, split) {
+function packOnce(sorted, boards, kerf, ways, fit, split) {
   const free = []; // lediga rektanglar på påbörjade skivor
   const unused = [...boards];
   const places = new Map();
   const find = (rects, piece) => {
     let hit = null;
     for (const r of rects) {
-      for (const turned of canTurn && piece.length !== piece.width ? [false, true] : [false]) {
+      for (const turned of ways(piece)) {
         const [l, w] = placedSize(piece, turned);
         if (l + kerf > r.w + EPS || w + kerf > r.h + EPS) continue;
         const score = fit(r, l + kerf, w + kerf);
@@ -162,12 +172,12 @@ function packOnce(sorted, boards, kerf, canTurn, fit, split) {
 }
 
 const cache = new Map();
-function autoPack(material, stock, kerf, keepGrain) {
-  const key = JSON.stringify([material.key, material.pieces.map((p) => [p.id, p.length, p.width]), stock, kerf, keepGrain]);
+function autoPack(material, stock, kerf, rule) {
+  const key = JSON.stringify([material.key, material.pieces.map((p) => [p.id, p.length, p.width, waysFor(material, rule, p)]), stock, kerf]);
   if (cache.has(key)) return cache.get(key);
   const run = (rows) => material.type === "regel"
     ? packWood(material.pieces, expand(rows, material), kerf)
-    : packSheets(material.pieces, expand(rows, material), kerf, !keepGrain);
+    : packSheets(material.pieces, expand(rows, material), kerf, (p) => waysFor(material, rule, p));
   let result = run(stock);
   // Första raden sist: samma ordning som när antalet räknas ut nedan.
   if (stock.length > 1 && result.size < material.pieces.length) {
@@ -179,29 +189,27 @@ function autoPack(material, stock, kerf, keepGrain) {
   return result;
 }
 
-const fitsOn = (piece, board, canTurn) =>
-  [false, true].some((turned) => {
-    if (turned && !canTurn) return false;
+const fitsOn = (piece, board, ways) =>
+  ways.some((turned) => {
     const [l, w] = placedSize(piece, turned);
     return l <= board.length + EPS && w <= board.width + EPS;
   });
 
 /** Hur många av första raden som behövs för att allt ska få plats, eller null om det inte går. */
-function countNeeded(material, stock, kerf, keepGrain) {
+function countNeeded(material, stock, kerf, rule) {
   const [first, ...rest] = stock;
   const all = material.pieces.length;
-  const canTurn = material.type === "skiva" && !keepGrain;
   const kinds = expand(stock.map((s) => ({ ...s, count: 1 })), material);
-  if (material.pieces.some((p) => !kinds.some((b) => fitsOn(p, b, canTurn)))) return null;
+  if (material.pieces.some((p) => !kinds.some((b) => fitsOn(p, b, waysFor(material, rule, p))))) return null;
   if (material.type === "skiva") {
     const rows = [...rest, { ...first, count: Math.min(all, LIMITS.stockMax) }];
-    const places = autoPack(material, rows, kerf, keepGrain);
+    const places = autoPack(material, rows, kerf, rule);
     if (places.size < all) return null;
     return Math.max(1, ...[...places.values()].filter((p) => p.stock === first.id).map((p) => p.n + 1));
   }
   const total = material.pieces.reduce((sum, p) => sum + p.length + kerf, 0) - rest.reduce((sum, s) => sum + s.count * (s.length + kerf), 0);
   for (let count = Math.max(1, Math.ceil((total - EPS) / (first.length + kerf))); count <= Math.min(all, LIMITS.stockMax); count++) {
-    if (autoPack(material, [{ ...first, count }, ...rest], kerf, keepGrain).size === all) return count;
+    if (autoPack(material, [{ ...first, count }, ...rest], kerf, rule).size === all) return count;
   }
   return null;
 }
@@ -209,25 +217,26 @@ function countNeeded(material, stock, kerf, keepGrain) {
 /* ---------- Hela planen för ett material ---------- */
 
 /** Förslag tills användaren fyllt i vad som ska köpas. */
-function defaultStock(material, { settings, cutPlan }) {
+function defaultStock(material, { settings, cutPlan }, rule) {
   const longest = Math.max(...material.pieces.map((p) => p.length));
   const row = material.type === "regel"
     ? { id: "a", length: WOOD_LENGTHS.find((l) => l >= longest) ?? longest, width: material.width, count: 1 }
     : { id: "a", length: settings.sheetLength, width: settings.sheetWidth, count: 1 };
-  row.count = countNeeded(material, [row], cutPlan.kerf, cutPlan.keepGrain) ?? 1;
+  row.count = countNeeded(material, [row], cutPlan.kerf, rule) ?? 1;
   return [row];
 }
 
 export function planFor(project, material) {
-  const { kerf, keepGrain, materials } = project.cutPlan;
+  const { kerf, materials } = project.cutPlan;
   const saved = materials[material.key];
-  const stock = saved?.stock ?? defaultStock(material, project);
+  const rule = { direction: saved?.direction ?? "langs", turns: saved?.turns ?? {} };
+  const stock = saved?.stock ?? defaultStock(material, project, rule);
   const isAuto = !saved?.places;
   const boards = expand(stock, material);
   const byBoard = new Map(boards.map((b) => [`${b.stock}/${b.n}`, b]));
 
   const places = new Map();
-  if (isAuto) for (const [id, place] of autoPack(material, stock, kerf, keepGrain)) places.set(id, place);
+  if (isAuto) for (const [id, place] of autoPack(material, stock, kerf, rule)) places.set(id, place);
   else for (const p of material.pieces) if (Object.hasOwn(saved.places, p.id)) places.set(p.id, saved.places[p.id]);
 
   const boardOf = (id) => byBoard.get(`${places.get(id)?.stock}/${places.get(id)?.n}`);
@@ -253,14 +262,17 @@ export function planFor(project, material) {
   const isWood = material.type === "regel";
   const size = (x) => (isWood ? x.length / 1000 : (x.length * x.width) / 1e6);
   const sum = (list) => list.reduce((total, x) => total + size(x), 0);
-  const canTurn = !isWood && !keepGrain;
+  const turnedOf = (piece) => places.get(piece.id)?.turned ?? waysFor(material, rule, piece)[0];
+  const tooBig = material.pieces.filter((p) => !boards.some((b) => fitsOn(p, b, isAuto ? waysFor(material, rule, p) : [turnedOf(p)])));
   const fits = !unplaced.length && !conflicts.size;
   return {
-    stock, isAuto, boards, places, laid, unplaced, conflicts, fits,
+    stock, isAuto, direction: rule.direction, turnedOf, boards, places, laid, unplaced, conflicts, fits,
     need: sum(material.pieces), have: sum(boards),
-    tooBig: material.pieces.filter((p) => !boards.some((b) => fitsOn(p, b, canTurn))),
+    tooBig,
+    // Sant när alla för stora delar skulle få plats åt andra hållet.
+    turnHelps: !isWood && tooBig.length > 0 && tooBig.every((p) => boards.some((b) => fitsOn(p, b, [false, true]))),
     // Bara när den automatiska utläggningen gått bet; annars är det placeringen som ska ändras.
-    suggested: isAuto && unplaced.length ? countNeeded(material, stock, kerf, keepGrain) : null,
+    suggested: isAuto && unplaced.length ? countNeeded(material, stock, kerf, rule) : null,
   };
 }
 
@@ -268,9 +280,52 @@ export function planFor(project, material) {
 export function editPlan(project, material, { freeze = false } = {}) {
   const { materials } = project.cutPlan;
   const plan = planFor(project, material);
-  const entry = (materials[material.key] ??= { stock: plan.stock.map((s) => ({ ...s })), places: null });
+  const entry = (materials[material.key] ??= { stock: plan.stock.map((s) => ({ ...s })), places: null, direction: "langs", turns: {} });
   if (freeze && !entry.places) entry.places = Object.fromEntries([...plan.places].map(([id, p]) => [id, { ...p }]));
   return entry;
+}
+
+/**
+ * Vrider en del 90°. Så länge appen lägger ut delarna själv läggs allt om runt
+ * den vridna delen. Har man lagt dem för hand flyttas bara den här delen, till
+ * närmaste lediga plats. Ger false om den inte får plats någonstans.
+ */
+export function turnPiece(project, material, id) {
+  const before = planFor(project, material);
+  const piece = material.pieces.find((p) => p.id === id);
+  const turned = !before.turnedOf(piece);
+  const entry = editPlan(project, material);
+  entry.turns[id] = turned;
+  if (!entry.places) return !planFor(project, material).unplaced.some((p) => p.id === id);
+  const place = entry.places[id];
+  if (!place) return true;
+  place.turned = turned;
+  const plan = planFor(project, material);
+  if (plan.unplaced.some((p) => p.id === id)) return true; // ligger bredvid och vrids där
+  const [l, w] = placedSize(piece, turned);
+  // Vrid runt mitten och leta sedan närmaste plats där inget krockar.
+  const wanted = { x: place.x + (w - l) / 2, y: place.y + (l - w) / 2 };
+  const { kerf } = project.cutPlan;
+  let best = null;
+  for (const board of plan.boards) {
+    const maxX = board.length - l, maxY = board.width - w;
+    if (maxX < -EPS || maxY < -EPS) continue;
+    const others = plan.laid.filter((o) => o.board === board && o.piece.id !== id);
+    const xs = [Math.min(maxX, Math.max(0, wanted.x)), 0, maxX, ...others.flatMap((o) => [o.place.x + o.l + kerf, o.place.x - l - kerf])];
+    const ys = [Math.min(maxY, Math.max(0, wanted.y)), 0, maxY, ...others.flatMap((o) => [o.place.y + o.w + kerf, o.place.y - w - kerf])];
+    const away = board.stock === place.stock && board.n === place.n ? 0 : 1e6;
+    for (const x of xs) for (const y of ys) {
+      if (x < -EPS || y < -EPS || x > maxX + EPS || y > maxY + EPS) continue;
+      const cost = away + Math.hypot(x - wanted.x, y - wanted.y);
+      if (best && cost >= best.cost) continue;
+      const free = others.every((o) =>
+        Math.max(x - o.place.x - o.l, o.place.x - x - l) >= kerf - EPS || Math.max(y - o.place.y - o.w, o.place.y - y - w) >= kerf - EPS);
+      if (free) best = { cost, x: round(x), y: round(y), stock: board.stock, n: board.n };
+    }
+  }
+  if (best) Object.assign(place, { x: best.x, y: best.y, stock: best.stock, n: best.n });
+  else Object.assign(place, { x: round(Math.max(0, wanted.x)), y: round(Math.max(0, wanted.y)) });
+  return Boolean(best);
 }
 
 /**

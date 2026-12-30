@@ -6,7 +6,7 @@ import {
 } from "../js/model.js";
 import { buildCutlist, cutText } from "../js/cutlist.js";
 import { exampleProject } from "../js/example.js";
-import { planMaterials, planFor, editPlan, snapPlace } from "../js/cutplan.js";
+import { planMaterials, planFor, editPlan, snapPlace, turnPiece } from "../js/cutplan.js";
 
 const board = (over = {}) => normalizePart({ name: "A", type: "skiva", length: 500, width: 300, thickness: 18, ...over });
 const angles = [0, 90, 180, 270];
@@ -326,9 +326,11 @@ test("kapskiss: hittar en delning som girig utläggning missar", () => {
 
 test("kapskiss: skivor, vridning och fiberriktning", () => {
   const parts = [sheet("a", 600, 1000), sheet("b", 600, 1000)];
-  const plan = buy("skiva:18", [{ length: 2010, width: 600, count: 1 }]);
-  assert.equal(planOf(project(parts, plan)).fits, true);
-  const grain = planOf(project(parts, { ...plan, keepGrain: true }));
+  const plan = (direction) => ({ kerf: 3, materials: { "skiva:18": { stock: [{ length: 2010, width: 600, count: 1 }], direction } } });
+  assert.equal(planOf(project(parts, plan("fri"))).fits, true);
+  assert.equal(planOf(project(parts, plan("tvars"))).fits, true);
+  const grain = planOf(project(parts, plan())); // längs är förvalt: alla delar åt samma håll
+  assert.equal(grain.turnHelps, true);
   assert.equal(grain.fits, false);
   assert.equal(grain.tooBig.length, 2);
   assert.equal(grain.suggested, null);
@@ -366,5 +368,28 @@ test("kapskiss: egna lägen sparas, krockar syns och nya delar hamnar bredvid", 
   const loaded = normalizeProject(JSON.parse(JSON.stringify({ ...p, parts: [...p.parts, sheet("c", 100, 100)] })));
   assert.deepEqual(loaded.cutPlan.materials["skiva:18"].places, entry.places);
   assert.deepEqual(planOf(loaded).unplaced.map((x) => x.id), ["c"]);
-  assert.deepEqual(normalizeProject({ parts: [], cutPlan: { kerf: "x", materials: { "<b>": {}, "skiva:18": { stock: [] } } } }).cutPlan, { kerf: 3, keepGrain: false, materials: {} });
+  assert.deepEqual(normalizeProject({ parts: [], cutPlan: { kerf: "x", materials: { "<b>": {}, "skiva:18": { stock: [] } } } }).cutPlan, { kerf: 3, materials: {} });
+});
+
+test("kapskiss: alla åt samma håll, och en del kan vridas utan att krocka", () => {
+  const parts = Array.from({ length: 8 }, (_, i) => sheet(`p${i}`, 300 + i * 40, 500 - i * 30));
+  const p = project(parts);
+  const [material] = planMaterials(p.parts);
+  assert.ok(planOf(p).laid.every((o) => o.place.turned === false));
+  // Automatiskt läge: allt läggs om runt den vridna delen.
+  assert.equal(turnPiece(p, material, "p3"), true);
+  assert.deepEqual(planOf(p).laid.filter((o) => o.place.turned).map((o) => o.piece.id), ["p3"]);
+  assert.equal(planOf(p).fits, true);
+  // Eget läge: bara den vridna delen flyttas.
+  editPlan(p, material, { freeze: true });
+  const before = structuredClone(p.cutPlan.materials["skiva:18"].places);
+  assert.equal(turnPiece(p, material, "p6"), true);
+  const { places } = p.cutPlan.materials["skiva:18"];
+  assert.equal(places.p6.turned, true);
+  assert.deepEqual({ ...places, p6: null }, { ...before, p6: null });
+  assert.equal(planOf(p).fits, true);
+  // Vridningen ligger kvar när allt läggs ut automatiskt igen, och efter att ha sparats.
+  const loaded = normalizeProject(JSON.parse(JSON.stringify(p)));
+  loaded.cutPlan.materials["skiva:18"].places = null;
+  assert.deepEqual(planOf(loaded).laid.filter((o) => o.place.turned).map((o) => o.piece.id).sort(), ["p3", "p6"]);
 });

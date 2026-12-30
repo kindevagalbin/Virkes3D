@@ -392,9 +392,11 @@ function normalizeCutPlan(raw) {
           turned: p?.turned === true,
         }]))
       : null;
-    materials[key] = { stock, places };
+    const turns = Object.fromEntries(Object.entries(object(value.turns)).slice(0, LIMITS.maxParts).map(([id, t]) => [id, t === true]));
+    const direction = ["langs", "tvars", "fri"].includes(value.direction) ? value.direction : "langs";
+    materials[key] = { stock, places, direction, turns };
   }
-  return { kerf: number(plan.kerf, 3, 0, 20), keepGrain: plan.keepGrain === true, materials };
+  return { kerf: number(plan.kerf, 3, 0, 20), materials };
 }
 
 /** Gör om okänd indata till en giltig del. */

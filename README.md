@@ -48,7 +48,7 @@ Under **Redigera → Läge** kan delen vridas till valfri vinkel. Under **Kapvin
 
 ## Kapskiss
 
-Under **Kapskiss** fyller man i vad man tänker köpa av varje material. Appen lägger ut delarna, med plats för sågspåret, och visar om det räcker. Skivor läggs ut så att varje snitt går rakt igenom. Delarna kan också dras och vridas för hand.
+Under **Kapskiss** fyller man i vad man tänker köpa av varje material. Appen lägger ut delarna, med plats för sågspåret, och visar om det räcker. Skivor läggs ut så att varje snitt går rakt igenom. Skivdelarna ligger åt samma håll mot ådringen om man inte väljer något annat, och varje del kan dras och vridas för hand.
 
 ## Konto
 
