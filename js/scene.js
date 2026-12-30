@@ -4,11 +4,12 @@
  */
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { extents, corners, partCenter, dimDirection, endX, CUT_KEYS, totalBounds, formatNumber } from "./model.js";
+import { extents, corners, partCenter, dimDirection, endX, CUT_KEYS, worldCorners, measure, totalBounds, formatNumber } from "./model.js";
 import { finishKey, finishMaterial, finishOf, TEXTURE_MM } from "./finishes.js";
 
 const ACCENT = "#1257b8";
 const INK = "#26343c";
+const RULER = "#a3280f";
 const BACKGROUND = "#e4e9ea";
 const FOV = 35;
 const END_ON = 0.97; // axeln pekar nästan rakt mot kameran
@@ -21,7 +22,7 @@ const VIEWS = {
   ovanifran: { dir: [0, 1, 0.0001], ortho: true }, // pytteliten Z ger "framsidan nedåt"
 };
 
-export function createScene(container, { onSelect, onResize, onMove: onMovePart, onDragEnd, onCamera, getInsets }) {
+export function createScene(container, { onSelect, onResize, onMove: onMovePart, onDragEnd, onPlace, onCamera, getInsets }) {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   const pixelRatio = () => Math.min(window.devicePixelRatio, 2);
   renderer.setPixelRatio(pixelRatio());
@@ -95,7 +96,7 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
   controls.maxZoom = 60;
   controls.addEventListener("change", requestRender);
 
-  let dragMode = null; // null, "flytta" eller "storlek"
+  let dragMode = null; // null, "flytta", "storlek" eller "mat"
   let locked = false;
 
   /** Stoppar kamerans efterglidning direkt, utan att bilden hoppar. */
@@ -178,6 +179,8 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
   let group = []; // alla markerade delar
   let selected = null; // den markerade delen när det bara är en
   let showDims = true;
+  let rulers = [];
+  let pending = null;
   const meshes = new Map(); // id → mesh
 
   /** Låda med ådring längs delens längd, i verklig skala. */
@@ -200,7 +203,9 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
     return g;
   }
 
-  function sync(project, selectedIds) {
+  function sync({ project, selectedIds, rulers: nextRulers, pendingPlace }) {
+    rulers = nextRulers;
+    pending = pendingPlace;
     const countChanged = project.parts.length !== parts.length;
     parts = project.parts;
     group = parts.filter((p) => selectedIds.includes(p.id));
@@ -339,7 +344,7 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
   );
   dimLines.frustumCulled = false;
   scene.add(dimLines);
-  const dimLabels = [0, 1, 2].map(() => {
+  const makeLabel = (color = INK) => {
     const cnv = document.createElement("canvas");
     cnv.width = 256; cnv.height = 72;
     const texture = new THREE.CanvasTexture(cnv);
@@ -347,8 +352,9 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
     const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, depthTest: false }));
     sprite.renderOrder = 10;
     scene.add(sprite);
-    return { cnv, texture, sprite, text: "" };
-  });
+    return { cnv, texture, sprite, color, text: "" };
+  };
+  const dimLabels = [0, 1, 2].map(() => makeLabel());
   function setLabel(label, text) {
     if (label.text === text) return;
     label.text = text;
@@ -360,7 +366,7 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
     ctx.beginPath();
     ctx.roundRect(128 - w / 2, 4, w, 64, 12);
     ctx.fill();
-    ctx.fillStyle = INK;
+    ctx.fillStyle = label.color;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(text, 128, 38);
@@ -406,6 +412,121 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
     attr.needsUpdate = true;
   }
 
+  /* ---------- Linjaler ---------- */
+  // Hörnindex (se corners() i model.js) för lådans sidor i BoxGeometrys ordning.
+  const FACES = [[4, 5, 7, 6], [0, 1, 3, 2], [2, 3, 7, 6], [0, 1, 5, 4], [1, 3, 7, 5], [0, 2, 6, 4]];
+  const rulerViews = []; // återanvänds mellan bilder
+  const overlayMesh = (geometry, order) => {
+    const mesh = new THREE.Mesh(geometry, overlayMaterial(RULER));
+    mesh.renderOrder = order;
+    return mesh;
+  };
+  function rulerView(i) {
+    if (!rulerViews[i]) {
+      const line = overlayMesh(new THREE.CylinderGeometry(1, 1, 1, 8), 7);
+      const dots = [0, 1].map(() => overlayMesh(new THREE.SphereGeometry(1, 14, 10), 8));
+      const label = makeLabel(RULER);
+      label.sprite.renderOrder = 11;
+      scene.add(line, ...dots);
+      rulerViews[i] = { line, dots, label };
+    }
+    return rulerViews[i];
+  }
+  const outline = new THREE.LineSegments(
+    new THREE.BufferGeometry(),
+    new THREE.LineBasicMaterial({ color: RULER, depthTest: false, transparent: true }),
+  );
+  outline.renderOrder = 9;
+  outline.frustumCulled = false;
+  scene.add(outline);
+
+  const shapeOf = (place) => {
+    const part = parts.find((p) => p.id === place?.id);
+    if (!part) return null;
+    const all = worldCorners(part);
+    const center = partCenter(part);
+    return { points: place.idx.map((i) => new THREE.Vector3(...all[i])), tap: new THREE.Vector3(...place.offset.map((v, i) => v + center[i])) };
+  };
+
+  function updateRulers(cam, pixelHeight, scale, withPending = true) {
+    const start = withPending ? shapeOf(pending) : null;
+    const measures = rulers.map((r) => measure(parts, r));
+    // Tunna linjer: konturen av första trycket, och hjälplinjen från raka mått till delen.
+    const thin = measures.flatMap((m) => (m ? [new THREE.Vector3(...m.to), new THREE.Vector3(...m.corner)] : []));
+    if (start) start.points.forEach((p, i) => thin.push(p, start.points[(i + 1) % start.points.length]));
+    outline.visible = thin.length > 0;
+    if (outline.visible) {
+      outline.geometry.dispose();
+      outline.geometry = new THREE.BufferGeometry().setFromPoints(thin);
+    }
+    const lines = measures.map((m) => m && {
+      from: new THREE.Vector3(...m.from), to: new THREE.Vector3(...m.to), text: `${formatNumber(m.distance, 1)} mm`,
+    });
+    if (start) {
+      const at = start.points.length === 1 ? start.points[0] : start.tap;
+      lines.push({ from: at, to: at, text: null });
+    }
+    for (let i = 0; i < Math.max(lines.length, rulerViews.length); i++) {
+      const { line, dots, label } = rulerView(i);
+      const m = lines[i];
+      const length = m ? m.from.distanceTo(m.to) : 0;
+      line.visible = length > 0.01;
+      for (const dot of dots) dot.visible = Boolean(m);
+      label.sprite.visible = Boolean(m?.text);
+      if (!m) continue;
+      const middle = m.from.clone().add(m.to).multiplyScalar(0.5);
+      const mm = mmPerPixel(middle, cam, pixelHeight) * scale;
+      if (line.visible) {
+        line.position.copy(middle);
+        line.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), m.to.clone().sub(m.from).normalize());
+        line.scale.set(1.3 * mm, length, 1.3 * mm);
+      }
+      dots.forEach((dot, j) => {
+        dot.position.copy(j ? m.to : m.from);
+        dot.scale.setScalar(4.5 * mm);
+      });
+      if (!m.text) continue;
+      setLabel(label, m.text);
+      // Etiketten ligger strax ovanför linjen så att korta mått inte täcks.
+      label.sprite.position.copy(middle).add(new THREE.Vector3(0, 18 * mm, 0).applyQuaternion(cam.quaternion));
+      label.sprite.scale.set(88 * mm, 24.75 * mm, 1);
+    }
+  }
+
+  /** Hörnet, kanten eller ytan man trycker på. Hörn och kanter har företräde nära pekaren. */
+  function placeAt(point, isTouch) {
+    const offsets = [[0, 0]];
+    if (isTouch) for (let i = 0; i < 8; i++) offsets.push([12 * Math.cos((i * Math.PI) / 4), 12 * Math.sin((i * Math.PI) / 4)]);
+    let hit;
+    for (const [dx, dy] of offsets) {
+      aim({ x: point.x + dx, y: point.y + dy });
+      hit = raycaster.intersectObjects([...meshes.values()], false)[0];
+      if (hit) break;
+    }
+    if (!hit) return null;
+    const part = parts.find((p) => p.id === hit.object.userData.id);
+    const face = FACES[Math.floor(hit.faceIndex / 2)];
+    const all = worldCorners(part);
+    const screen = face.map((i) => {
+      const p = new THREE.Vector3(...all[i]).project(camera);
+      return new THREE.Vector2(((p.x + 1) / 2) * width, ((1 - p.y) / 2) * height);
+    });
+    const at = new THREE.Vector2(point.x, point.y);
+    const nearest = (list, limit) => {
+      const best = list.reduce((a, b) => (b.d < a.d ? b : a));
+      return best.d <= limit ? best.idx : null;
+    };
+    const cornerIdx = nearest(face.map((idx, i) => ({ idx: [idx], d: at.distanceTo(screen[i]) })), isTouch ? 13 : 8);
+    const edgeIdx = nearest(face.map((idx, i) => {
+      const a = screen[i], b = screen[(i + 1) % 4];
+      const ab = b.clone().sub(a);
+      const t = ab.lengthSq() ? THREE.MathUtils.clamp(at.clone().sub(a).dot(ab) / ab.lengthSq(), 0, 1) : 0;
+      return { idx: [idx, face[(i + 1) % 4]], d: at.distanceTo(a.clone().addScaledVector(ab, t)) };
+    }), isTouch ? 20 : 10);
+    const center = partCenter(part);
+    return { id: part.id, idx: cornerIdx ?? edgeIdx ?? face, offset: hit.point.toArray().map((v, i) => v - center[i]) };
+  }
+
   /* ---------- Ritning ---------- */
   let frame = 0;
   function requestRender() {
@@ -417,6 +538,7 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
     camera.updateMatrixWorld();
     updateHandles();
     updateDims(camera, height, 1);
+    updateRulers(camera, height, 1);
     const mm = mmPerPixel(controls.target, camera, height);
     fineGrid.visible = mm < 0.8;
     fineGrid.position.x = Math.round(controls.target.x / 100) * 100;
@@ -516,7 +638,7 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
     const point = localPoint(e);
     const isTouch = e.pointerType !== "mouse";
     // I dra-läge på pekskärm får ett finger inte vrida kameran; två fingrar zoomar som vanligt.
-    controls.enableRotate = !(dragMode && isTouch && group.length);
+    controls.enableRotate = !((dragMode === "flytta" || dragMode === "storlek") && isTouch && group.length);
     tap = pointers.size === 1 && e.button === 0 ? { id: e.pointerId, ...point, isTouch } : null;
     if (pointers.size > 1) pendingMove = null; // två fingrar = zooma
     if (drag || pointers.size > 1 || e.button !== 0) return;
@@ -575,7 +697,7 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
     if (pointers.size && !tap && !locked) autoFit = false;
     if (!pointers.size && e.pointerType === "mouse") {
       const body = bodyAt(point, false);
-      canvas.style.cursor = handleAt(point, false, Boolean(body)) ? "grab" : body ? "move" : "";
+      canvas.style.cursor = handleAt(point, false, Boolean(body)) ? "grab" : body ? "move" : dragMode === "mat" ? "crosshair" : "";
     }
   };
   const onUp = (e) => {
@@ -591,7 +713,9 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
       pendingMove = null;
       controls.enabled = !locked;
     }
-    if (tap && e.pointerId === tap.id && e.type === "pointerup") {
+    if (tap && e.pointerId === tap.id && e.type === "pointerup" && dragMode === "mat") {
+      onPlace(placeAt(tap, tap.isTouch));
+    } else if (tap && e.pointerId === tap.id && e.type === "pointerup") {
       aim(tap);
       const hit = raycaster.intersectObjects([...meshes.values()], false)[0];
       onSelect(hit ? hit.object.userData.id : null, e.ctrlKey || e.metaKey || e.shiftKey);
@@ -633,6 +757,7 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
     const marked = group.map((p) => meshes.get(p.id));
     for (const mesh of marked) paint(mesh, mesh.userData.finish, false);
     updateDims(cam, h, (h / 420) * textScale);
+    updateRulers(cam, h, (h / 420) * textScale, false);
     renderer.setPixelRatio(1);
     renderer.setSize(w, h, false);
     renderer.render(scene, cam);

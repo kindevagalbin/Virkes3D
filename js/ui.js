@@ -1,6 +1,6 @@
 /** Paneler, formulär och flikar. Läser från och skriver till Store. */
 import {
-  TYPES, LIMITS, rotationMatrix, turn, levelCut, cutsFit, endName, CUT_MAX, moveGroup, totalBounds,
+  TYPES, LIMITS, rotationMatrix, turn, levelCut, cutsFit, endName, CUT_MAX, moveGroup, measure, totalBounds,
   parseNumber, formatInput, formatNumber as f, round,
 } from "./model.js";
 import { FINISHES, finishKey } from "./finishes.js";
@@ -279,6 +279,54 @@ function initGroupForm(store) {
   };
 }
 
+/* ---------- Linjaler ---------- */
+function initRulers(store) {
+  const box = $("#ruler-tools");
+  const list = $("#ruler-list");
+  let shown = null;
+  let fields = [];
+  const nameOf = (id) => store.project.parts.find((p) => p.id === id)?.name.trim() || "Namnlös del";
+  const distance = (ruler) => measure(store.project.parts, ruler)?.distance ?? 0;
+  const row = (ruler) => {
+    const caption = el("p", { className: "ruler-name" });
+    const own = ruler.a.id === ruler.b.id;
+    const field = own ? null : numberField({
+      label: "Avstånd", min: 0, max: LIMITS.posMax,
+      getStep: () => store.project.settings.step,
+      get: () => distance(ruler),
+      set: (v, c) => {
+        if (!store.setRulerDistance(ruler, v, c)) toast("Delarna ligger kant i kant. Flytta isär dem lite först.");
+      },
+      commit: () => { store.commit(); store.emit(); },
+    });
+    const value = el("p");
+    const ways = [["Sidled", 0], ["Höjd", 1], ["Djup", 2], ["Snett", null]].map(([text, along]) =>
+      ({ along, button: el("button", { type: "button", onclick: () => store.setRulerAlong(ruler, along) }, text) }));
+    fields.push(() => {
+      caption.textContent = own ? nameOf(ruler.a.id) : `${nameOf(ruler.a.id)} → ${nameOf(ruler.b.id)}`;
+      for (const w of ways) w.button.setAttribute("aria-pressed", String(w.along === ruler.along));
+      if (field) field.sync();
+      else value.textContent = `${f(distance(ruler))} mm`;
+    });
+    return el("div", { className: "ruler" },
+      el("div", { className: "ruler-head" }, caption,
+        el("button", { type: "button", onclick: () => store.removeRuler(ruler) }, "Ta bort linjal")),
+      el("div", { className: "button-row", role: "group", ariaLabel: "Mät i riktning" }, ...ways.map((w) => w.button)),
+      field ? field.node : value);
+  };
+  return () => {
+    const rulers = store.rulers.filter((r) => measure(store.project.parts, r));
+    box.hidden = !rulers.length;
+    const key = rulers.map((r) => r.id).join();
+    if (key !== shown) {
+      shown = key;
+      fields = [];
+      list.replaceChildren(...[...rulers].reverse().map(row)); // senaste överst
+    }
+    for (const sync of fields) sync();
+  };
+}
+
 /* ---------- Dellista ---------- */
 function initPartList(store, pick) {
   const list = $("#part-list");
@@ -383,7 +431,7 @@ function initMore(store) {
 /* ---------- Allt tillsammans ---------- */
 export function initUI(store, pick) {
   initTabs();
-  const refreshers = [initPartList(store, pick), initEditForm(store), initGroupForm(store), initCutlist(store), initMore(store)];
+  const refreshers = [initPartList(store, pick), initEditForm(store), initGroupForm(store), initRulers(store), initCutlist(store), initMore(store)];
   const projectName = $("#project-name");
   projectName.addEventListener("input", () => store.update((p) => (p.name = projectName.value), false));
   projectName.addEventListener("change", () => { store.commit(); store.emit(); });
@@ -405,6 +453,7 @@ export function initUI(store, pick) {
     for (const b of document.querySelectorAll("[data-action=duplicate], [data-action=remove]")) {
       b.classList.toggle("dimmed", !selection.length);
     }
+    $("#mirror-tools").hidden = !selection.length;
     $("#empty-state").hidden = has;
     $("#selection-chip").hidden = !selection.length;
     $("#selection-chip [data-action=deselect]").hidden = selection.length < 2;

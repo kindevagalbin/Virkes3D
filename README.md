@@ -36,6 +36,12 @@ Markera en del och välj läge i 3D-vyn. Tryck på samma knapp igen för att st�
 
 Tryck på **Markera flera** och sedan på delarna, i listan eller i 3D-vyn. På dator går det också med Ctrl- eller Skift-klick, och Ctrl+A markerar allt. Flytta, Duplicera, Ta bort och ytbehandling gäller då alla markerade delar. Mått och vinklar ändras på en del i taget.
 
+## Mäta och spegla
+
+Välj **Mät** och tryck på två ställen: hörn, kanter eller ytor. Linjalen mäter rakt i sidled, höjd eller djup, eller snett mellan två hörn, och räknar om medan delarna flyttas. Riktningen kan bytas under **Redigera**. Där kan avståndet också skrivas in, då flyttas den andra delen dit. Linjaler sparas inte i filen.
+
+**Spegelkopia på andra sidan** kopierar markerade delar till motsatt sida av resten av möbeln, med samma avstånd till kanten och speglade vinklar.
+
 ## Lutning och kapvinklar
 
 Under **Redigera → Läge** kan delen vridas till valfri vinkel. Under **Kapvinklar** får varje ände en egen vinkel över bredden och tjockleken, räknat från ett rakt kap (0°). **Vågrätt** och **Lodrätt** räknar ut kapet från delens lutning, till exempel för ett lutande ben mot golvet. Längden är alltid längsta måttet, spets till spets, och vinklarna står i kaplistan.

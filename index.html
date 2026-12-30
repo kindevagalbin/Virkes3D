@@ -43,6 +43,7 @@
       <div class="mode-buttons" role="group" aria-label="Dra-läge">
         <button type="button" data-mode="flytta" aria-pressed="false">Flytta</button>
         <button type="button" data-mode="storlek" aria-pressed="false">Storlek</button>
+        <button type="button" data-mode="mat" aria-pressed="false">Mät</button>
       </div>
       <button type="button" data-action="lock" aria-pressed="false"><span>Lås kamera</span><b></b></button>
       <button type="button" data-action="fit">Visa allt</button>
@@ -88,10 +89,24 @@
       </section>
 
       <section class="pane" data-pane="redigera" aria-label="Redigera del">
+        <div id="ruler-tools" class="tool-group" hidden>
+          <h3>Linjaler</h3>
+          <div id="ruler-list"></div>
+          <p class="hint">Skriv ett avstånd så flyttas delen efter pilen dit.</p>
+          <button type="button" data-action="clear-rulers">Ta bort alla linjaler</button>
+        </div>
         <p id="edit-empty" class="hint">Markera en del i listan eller i 3D-vyn för att ändra den.</p>
         <div class="button-grid mobile-only-grid">
           <button type="button" data-action="duplicate">Duplicera</button>
           <button type="button" class="danger" data-action="remove">Ta bort</button>
+        </div>
+        <div id="mirror-tools" class="tool-group" hidden>
+          <h3>Spegelkopia på andra sidan</h3>
+          <div class="button-grid">
+            <button type="button" data-action="mirror-x">Höger/vänster</button>
+            <button type="button" data-action="mirror-z">Fram/bak</button>
+          </div>
+          <p class="hint">Kopian får samma avstånd till möbelns andra kant.</p>
         </div>
         <form id="group-form" hidden autocomplete="off" onsubmit="return false"></form>
         <form id="edit-form" hidden autocomplete="off"></form>

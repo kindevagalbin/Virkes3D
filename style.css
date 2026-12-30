@@ -96,8 +96,10 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 .tool-buttons button { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
 .mode-buttons { display: flex; }
 .mode-buttons button { flex: 1; justify-content: center; }
+.mode-buttons button { border-radius: 0; }
+.mode-buttons button + button { margin-left: -1px; }
 .mode-buttons button:first-child { border-radius: var(--radius) 0 0 var(--radius); }
-.mode-buttons button:last-child { border-radius: 0 var(--radius) var(--radius) 0; margin-left: -1px; }
+.mode-buttons button:last-child { border-radius: 0 var(--radius) var(--radius) 0; }
 .mode-buttons button[aria-pressed="true"] { position: relative; background: var(--accent); color: #fff; }
 .axis-gizmo { position: absolute; left: 10px; bottom: 10px; width: 84px; height: 84px; pointer-events: none; }
 .axis-gizmo line { stroke-width: 2.5; }
@@ -150,6 +152,11 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 .stepper { display: flex; align-items: center; gap: 4px; }
 .stepper button { flex: none; width: var(--control); padding: 0; font-size: 19px; line-height: 1; }
 .stepper input { text-align: right; font-variant-numeric: tabular-nums; }
+.tool-group, #ruler-list { display: grid; gap: 8px; }
+.ruler { display: grid; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.ruler-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ruler-head button { flex: none; font-size: 14px; }
+.ruler-name { min-width: 0; overflow-wrap: anywhere; }
 .cut-end { display: grid; gap: 8px; }
 .cut-end + .cut-end { margin-top: 8px; }
 td small { display: block; font-size: 12.5px; color: var(--muted); }
@@ -223,6 +230,7 @@ td { overflow-wrap: anywhere; }
   .view-buttons button { flex: 1 1 auto; padding: 4px 2px; font-size: 14px; }
   .tool-buttons { top: 56px; left: 8px; right: 8px; flex-direction: row; }
   .tool-buttons button { flex: 1 1 auto; justify-content: center; gap: 5px; font-size: 14px; padding: 4px 6px; white-space: nowrap; }
+  .tool-buttons b { display: none; } /* färgen visar att låset är på */
   .axis-gizmo { left: 2px; top: 104px; bottom: auto; width: 70px; height: 70px; }
   .selection-chip { bottom: 8px; left: 8px; right: 8px; transform: none; max-width: none; justify-content: space-between; padding: 4px 4px 4px 12px; font-size: 14px; line-height: 1.3; }
   .selection-chip button { flex: none; }
@@ -236,7 +244,7 @@ td { overflow-wrap: anywhere; }
 
 @media (max-width: 359px) {
   .tabs button, .view-buttons button, .tool-buttons button { font-size: 13px; }
-  .tool-buttons b { display: none; } /* färgen visar att låset är på */
+  .mode-buttons button { padding: 4px; }
 }
 .viewport:has(.empty-state:not([hidden])) .tool-buttons { display: none; }
 

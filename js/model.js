@@ -228,6 +228,91 @@ export function moveGroup(parts, position) {
   return delta.some(Boolean);
 }
 
+/**
+ * Spegelbild av delar i ett lodrätt plan (axis 0 = sidled, 2 = djupled) vid
+ * koordinaten middle. Lutning och kapvinklar speglas också.
+ */
+export function mirrorPart(part, axis, middle) {
+  const key = "xyz"[axis];
+  const next = { ...part, [key]: round(2 * middle - partBounds(part).max[axis]) };
+  const straight = CUT_KEYS.every((k) => !part[k]);
+  if (straight && [part.rx, part.ry, part.rz].every((v) => turn(v) % 90 === 0)) return next; // lådan är sin egen spegelbild
+  next.ry = -part.ry + 0;
+  if (axis === 0) {
+    next.rz = -part.rz + 0;
+    Object.assign(next, { cutAW: part.cutBW, cutAT: part.cutBT, cutBW: part.cutAW, cutBT: part.cutAT });
+  } else {
+    next.rx = -part.rx + 0;
+    Object.assign(next, { cutAW: -part.cutAW + 0, cutBW: -part.cutBW + 0 });
+  }
+  return next;
+}
+
+/* ---------- Linjal ---------- */
+
+/** Delens åtta hörn i rummet, i samma ordning som corners(). */
+export function worldCorners(part) {
+  const center = partCenter(part);
+  return corners(part).map((c) => c.map((v, i) => v + center[i]));
+}
+
+const add = (a, b, k = 1) => a.map((v, i) => v + b[i] * k);
+const minus = (a, b) => add(a, b, -1);
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const dist = (a, b) => Math.hypot(...minus(a, b));
+
+function nearestOnSegment(p, a, b) {
+  const d = minus(b, a);
+  const length2 = dot(d, d);
+  return length2 ? add(a, d, clamp(dot(minus(p, a), d) / length2, 0, 1)) : a;
+}
+
+/** Närmaste punkt på ett hörn (1 punkt), en kant (2) eller en plan yta (4 i ordning runt). */
+function nearestOn(p, shape) {
+  if (shape.length < 3) return nearestOnSegment(p, shape[0], shape.at(-1));
+  const normal = cross(minus(shape[2], shape[0]), minus(shape[3], shape[1]));
+  const n2 = dot(normal, normal);
+  const sides = shape.map((a, i) => [a, shape[(i + 1) % shape.length]]);
+  if (n2) {
+    const q = add(p, normal, -dot(minus(p, shape[0]), normal) / n2);
+    const turns = sides.map(([a, b]) => dot(cross(minus(b, a), minus(q, a)), normal));
+    if (turns.every((t) => t >= -1e-6) || turns.every((t) => t <= 1e-6)) return q;
+  }
+  return sides
+    .map(([a, b]) => nearestOnSegment(p, a, b))
+    .reduce((best, q) => (dist(p, q) < dist(p, best) ? q : best));
+}
+
+/**
+ * Kortaste avståndet mellan två ställen. Ett ställe är { id, idx, offset }:
+ * delens id, vilka av dess hörn som bildar hörnet/kanten/ytan och var man
+ * tryckte räknat från delens mitt. Följer med när delarna flyttas.
+ *
+ * ruler.along = 0, 1 eller 2 mäter rakt i sidled, höjd eller djup. Då är `to`
+ * punkten rakt framför `from` och `corner` stället på delen som den motsvarar.
+ */
+export function measure(parts, ruler) {
+  const [a, b] = [ruler.a, ruler.b].map((place) => {
+    const part = parts.find((p) => p.id === place.id);
+    if (!part) return null;
+    const all = worldCorners(part);
+    return { shape: place.idx.map((i) => all[i]), tap: add(partCenter(part), place.offset) };
+  });
+  if (!a || !b) return null;
+  // Gå fram och tillbaka mellan formerna tills avståndet inte minskar mer.
+  let from = nearestOn(a.tap, a.shape), to = nearestOn(from, b.shape);
+  for (let i = 0; i < 400; i++) {
+    const before = dist(from, to);
+    from = nearestOn(to, a.shape);
+    to = nearestOn(from, b.shape);
+    if (before - dist(from, to) < 1e-7) break;
+  }
+  const corner = to;
+  if (Number.isInteger(ruler.along)) to = from.map((v, i) => (i === ruler.along ? corner[i] : v));
+  return { from, to, corner, distance: round(dist(from, to)) };
+}
+
 /* ---------- Skapa och kontrollera data ---------- */
 
 const PART_DEFAULTS = {
@@ -309,6 +394,8 @@ export class Store {
     this.project = project;
     this.storage = storage;
     this.selectedIds = [];
+    this.rulers = []; // hjälpmedel på skärmen: sparas inte och kan inte ångras
+    this.pendingPlace = null; // första trycket på en ny linjal
     this.listeners = new Set();
     this.history = [JSON.stringify(project)];
     this.cursor = 0;
@@ -365,6 +452,8 @@ export class Store {
     this.commit();
     this.project = project;
     this.selectedIds = [];
+    this.rulers = [];
+    this.pendingPlace = null;
     this.commit();
     this.save();
     this.emit();
@@ -422,6 +511,85 @@ export class Store {
     if (!gone.size) return;
     this.selectedIds = [];
     this.update((p) => (p.parts = p.parts.filter((part) => !gone.has(part))));
+  }
+
+  /**
+   * Kopierar markerade delar till andra sidan av resten av möbeln, med samma
+   * avstånd till kanten. Returnerar ett felord om det inte går.
+   */
+  mirrorSelected(axis) {
+    const sources = this.selection;
+    const rest = totalBounds(this.project.parts.filter((p) => !sources.includes(p)));
+    if (!rest) return "ensam";
+    const middle = (rest.min[axis] + rest.max[axis]) / 2;
+    const own = totalBounds(sources);
+    if (Math.abs((own.min[axis] + own.max[axis]) / 2 - middle) < 0.5) return "mitten";
+    const copies = [];
+    for (const source of sources) {
+      copies.push(normalizePart({
+        ...mirrorPart(source, axis, middle), id: null,
+        name: nextName(source.name, [...this.project.parts, ...copies]),
+      }));
+    }
+    this.selectedIds = copies.map((c) => c.id);
+    this.update((p) => p.parts.splice(p.parts.indexOf(sources.at(-1)) + 1, 0, ...copies));
+    return null;
+  }
+
+  /* Linjaler */
+
+  /** Första trycket minns stället, det andra skapar linjalen. Returnerar mätningen eller null. */
+  addPlace(place) {
+    const first = this.pendingPlace;
+    if (!first || !this.project.parts.some((p) => p.id === first.id)) {
+      this.pendingPlace = place;
+      this.emit();
+      return null;
+    }
+    const ruler = { id: newId(), a: first, b: place, along: null, direction: null };
+    // Rakt mått är nästan alltid det man vill ha. Hörn till hörn mäts snett (diagonal).
+    if (first.idx.length > 1 || place.idx.length > 1) {
+      const { from, to } = measure(this.project.parts, ruler);
+      const size = minus(to, from).map(Math.abs);
+      ruler.along = size.indexOf(Math.max(...size));
+    }
+    const result = measure(this.project.parts, ruler);
+    this.pendingPlace = null;
+    this.rulers = [...this.rulers, ruler].slice(-8);
+    this.rememberDirection(ruler, result);
+    this.emit();
+    return result;
+  }
+  rememberDirection(ruler, { from, to, distance }) {
+    if (distance > 0) ruler.direction = minus(to, from).map((v) => v / dist(from, to));
+  }
+
+  /** Flyttar delen i linjalens andra ände så att avståndet blir exakt. */
+  setRulerDistance(ruler, distance, commit = true) {
+    const { parts } = this.project;
+    const now = measure(parts, ruler);
+    if (!now || ruler.a.id === ruler.b.id) return false;
+    this.rememberDirection(ruler, now);
+    if (!ruler.direction) return false;
+    // Är delen markerad tillsammans med andra följer hela gruppen med.
+    const { selection, selectedIds } = this;
+    const asGroup = selectedIds.includes(ruler.b.id) && !selectedIds.includes(ruler.a.id);
+    const moving = asGroup ? selection : parts.filter((p) => p.id === ruler.b.id);
+    const { min } = totalBounds(moving);
+    this.update(() => moveGroup(moving, add(min, ruler.direction, distance - now.distance)), commit);
+    return true;
+  }
+
+  setRulerAlong(ruler, along) {
+    ruler.along = along;
+    ruler.direction = null;
+    this.emit();
+  }
+
+  removeRuler(ruler) {
+    this.rulers = ruler ? this.rulers.filter((r) => r !== ruler) : [];
+    if (!ruler) this.pendingPlace = null;
+    this.emit();
   }
 
   /* Lagring */

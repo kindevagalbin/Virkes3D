@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  Store, normalizePart, normalizeProject, extents, partBounds, totalBounds, resizePart, snapMove, moveGroup, corners, partCenter, levelCut, cutsFit, endName,
+  Store, normalizePart, normalizeProject, extents, partBounds, totalBounds, resizePart, snapMove, moveGroup, measure, mirrorPart, worldCorners, corners, partCenter, levelCut, cutsFit, endName,
   parseNumber, formatInput, nextName, loadSaved, STORAGE_KEY,
 } from "../js/model.js";
 import { buildCutlist, cutText } from "../js/cutlist.js";
@@ -205,4 +205,76 @@ test("flera delar: flyttas, dupliceras och tas bort som en grupp", () => {
   store.toggle(ids[1]);
   store.toggle(ids[0]);
   assert.equal(store.selected.id, ids[1]);
+});
+
+test("linjal: kortaste avstånd mellan kanter, ytor och hörn", () => {
+  const a = board({ x: 0 }), b = board({ x: 620, y: 40, z: 50 }); // a: x 0–500, b: x 620–1120
+  const place = (p, idx, offset = [0, 0, 0]) => ({ id: p.id, idx, offset });
+  const right = [4, 5, 7, 6], left = [0, 1, 3, 2];
+  const m = (pa, pb) => measure([a, b], { a: pa, b: pb });
+  near(m(place(a, right), place(b, left)).distance, Math.hypot(120, 22)); // ytorna ligger 22 mm isär i höjd
+  near(m(place(a, [6, 7]), place(b, [2, 3])).distance, Math.hypot(120, 40)); // överkant till överkant
+  near(m(place(a, [7]), place(b, [3])).distance, Math.hypot(120, 40, 50));
+  near(m(place(a, left), place(a, right)).distance, 500); // delens egen längd
+  assert.equal(measure([a], { a: place(a, right), b: place(b, left) }), null);
+});
+
+test("linjal: skriv in avstånd flyttar rätt del, även från noll", () => {
+  const store = new Store(exampleProject());
+  const [left, right] = store.project.parts;
+  // Insidan av vänster sida till insidan av höger (stående: tjockleken ligger i sidled).
+  const inner = (p, x) => [0, 1, 2, 3, 4, 5, 6, 7].filter((i) => Math.abs(worldCorners(p)[i][0] - x) < 0.01).sort((a, b) => a - b);
+  const quad = ([a, b, c, d]) => [a, b, d, c];
+  assert.equal(store.addPlace({ id: left.id, idx: quad(inner(left, 18)), offset: [0, 0, 0] }), null);
+  assert.equal(store.addPlace({ id: right.id, idx: quad(inner(right, 432)), offset: [0, 0, 0] }).distance, 414);
+  const [ruler] = store.rulers;
+  store.setRulerDistance(ruler, 500);
+  assert.deepEqual([right.x, right.y, right.z, left.x], [518, 0, 0, 0]);
+  store.setRulerDistance(ruler, 0);
+  assert.equal(right.x, 18);
+  store.setRulerDistance(ruler, 414);
+  assert.equal(right.x, 432);
+  store.undo();
+  assert.equal(measure(store.project.parts, ruler).distance, 0); // följer med vid ångra
+});
+
+test("spegelkopia: exakt spegelbild i alla lutningar och kap", () => {
+  const sorted = (list) => list.map((c) => c.map((v) => Math.round(v * 10) / 10 + 0)).sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
+  for (const axis of [0, 2]) for (const r of [{}, { rz: 90 }, { rz: 75 }, { rx: 20, ry: 35, rz: 110 }, { ry: 90, rz: 80 }]) {
+    const p = board({ ...r, cutAW: 20, cutAT: -10, cutBW: 5, cutBT: 30, x: 12, y: 3, z: 40 });
+    const want = worldCorners(p).map((c) => c.map((v, i) => (i === axis ? 400 - v : v)));
+    const got = sorted(worldCorners(mirrorPart(p, axis, 200)));
+    sorted(want).forEach((c, i) => c.forEach((v, j) => near(v, got[i][j], 0.11)));
+  }
+  const store = new Store(normalizeProject({ parts: [
+    { name: "Topp", type: "skiva", length: 1000, width: 400, thickness: 28, y: 422 },
+    { name: "Ben", type: "regel", length: 422, width: 45, thickness: 45, rz: 90, x: 80, z: 30 },
+  ] }));
+  store.select(store.project.parts[1].id);
+  assert.equal(store.mirrorSelected(0), null);
+  assert.deepEqual([store.selected.name, store.selected.x, store.selected.z, store.selected.rz], ["Ben 2", 1000 - 80 - 45, 30, 90]);
+  store.select(store.project.parts.slice(1).map((p) => p.id));
+  store.mirrorSelected(2);
+  assert.deepEqual(store.selection.map((p) => [p.x, p.z]), [[80, 325], [875, 325]]);
+  store.select(store.project.parts.map((p) => p.id));
+  assert.equal(store.mirrorSelected(0), "ensam");
+  store.select(store.project.parts[0].id);
+  assert.equal(store.mirrorSelected(0), "mitten");
+});
+
+test("linjal: rakt mått flyttar bara i den riktningen, hörn till hörn mäts snett", () => {
+  const store = new Store(normalizeProject({ parts: [
+    { id: "t", name: "Topp", type: "skiva", length: 1000, width: 400, thickness: 28, y: 422 },
+    { id: "b", name: "Ben", type: "regel", length: 422, width: 45, thickness: 45, rz: 90, x: 80 },
+  ] }));
+  // Topps överkant till benets vänstersida: 80 i sidled trots 28 mm höjdskillnad.
+  const side = [0, 1, 2, 3, 4, 5, 6, 7].filter((i) => Math.abs(worldCorners(store.project.parts[1])[i][0] - 80) < 0.01);
+  store.addPlace({ id: "t", idx: [2, 3], offset: [0, 0, 0] });
+  assert.equal(store.addPlace({ id: "b", idx: [side[0], side[1], side[3], side[2]], offset: [0, 0, 0] }).distance, 80);
+  store.setRulerDistance(store.rulers[0], 120);
+  assert.deepEqual([store.project.parts[1].x, store.project.parts[1].y], [120, 0]);
+  store.setRulerAlong(store.rulers[0], null);
+  near(measure(store.project.parts, store.rulers[0]).distance, Math.hypot(120, 28));
+  store.addPlace({ id: "t", idx: [2], offset: [0, 0, 0] });
+  near(store.addPlace({ id: "t", idx: [7], offset: [0, 0, 0] }).distance, Math.hypot(1000, 400));
 });

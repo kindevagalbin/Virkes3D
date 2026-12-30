@@ -47,6 +47,15 @@ try {
       // Visa läget medan man drar; måtten kommer tillbaka när man släpper.
       $("#chip-dims").textContent = `X ${formatNumber(x)}  Y ${formatNumber(y)}  Z ${formatNumber(z)} mm`;
     },
+    onPlace: (place) => {
+      if (!place) return toast("Tryck på en kant, ett hörn eller en yta på en del.");
+      const result = store.addPlace(place);
+      if (!result) return toast("Tryck på det du vill mäta till.");
+      if (isMobile.matches && document.body.dataset.drawer !== "closed") {
+        setTab("redigera"); // där syns avståndet, så inget meddelande får täcka fältet
+        $("#toast").classList.remove("show");
+      } else toast(`Avstånd ${formatNumber(result.distance, 1)} mm. Ändra det exakt under Linjaler${isMobile.matches ? " i Redigera" : ""}.`);
+    },
     onDragEnd: () => { store.commit(); store.emit(); },
     // Så många pixlar av vyn täcks av knapparna (se style.css).
     getInsets: () => {
@@ -58,8 +67,8 @@ try {
       $("#chip-hint").hidden = !scene?.lengthIsEndOn;
     },
   });
-  store.subscribe(() => scene.sync(store.project, store.selectedIds));
-  scene.sync(store.project, store.selectedIds);
+  store.subscribe(() => scene.sync(store));
+  scene.sync(store);
   scene.fit();
 } catch (err) {
   console.error(err);
@@ -99,12 +108,15 @@ const applyModes = () => {
 const MODE_HELP = {
   flytta: "Dra i pilarna eller i själva delen för att flytta den.",
   storlek: "Dra i pilarna för att ändra måtten.",
+  mat: "Tryck på den första kanten du vill mäta från.",
 };
 for (const b of document.querySelectorAll("[data-mode]")) {
   b.addEventListener("click", () => {
     dragMode = b.dataset.mode === dragMode ? null : b.dataset.mode; // samma knapp igen stänger av
     applyModes();
+    if (store.pendingPlace) { store.pendingPlace = null; store.emit(); }
     if (!dragMode) return;
+    if (dragMode === "mat") return toast(MODE_HELP.mat);
     const count = store.selection.length;
     if (!count) toast("Markera en del så visas pilarna.");
     else if (count > 1) toast(dragMode === "flytta" ? "Dra i pilarna eller i någon av delarna för att flytta alla." : "Storlek ändras på en del i taget. Markera bara en del.");
@@ -140,6 +152,9 @@ const actions = {
       ? `${selection.length} delar togs bort. Ångra tar tillbaka dem.`
       : `${selection[0].name || "Delen"} togs bort. Ångra tar tillbaka den.`);
   },
+  "mirror-x": () => mirror(0),
+  "mirror-z": () => mirror(2),
+  "clear-rulers": () => store.removeRuler(),
   multi: () => {
     setMulti(!multi);
     if (multi) toast("Tryck på delarna du vill markera, i listan eller i 3D-vyn.");
@@ -166,6 +181,15 @@ document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-action]");
   if (b && !b.disabled) actions[b.dataset.action]();
 });
+
+function mirror(axis) {
+  if (!store.selection.length) return toast("Markera den del du vill spegla först.");
+  const problem = store.mirrorSelected(axis);
+  if (problem === "ensam") return toast("Det finns inget att spegla mot. Lämna minst en del omarkerad.");
+  if (problem === "mitten") return toast("Delen ligger redan mitt i möbeln, så spegelkopian hade hamnat på samma ställe.");
+  scene?.reveal();
+  toast(`${store.selected?.name ?? `${store.selection.length} kopior`} ligger på andra sidan med samma avstånd.`);
+}
 
 function replaceProject(project, message) {
   const hadParts = store.project.parts.length > 0;
