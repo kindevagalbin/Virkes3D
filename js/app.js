@@ -5,6 +5,9 @@ import { initUI, isMobile, setDrawer, setTab, toast } from "./ui.js";
 import { exampleProject } from "./example.js";
 import { openPrintView, download, fileName } from "./print.js";
 
+import { createCloud } from "./cloud.js";
+import { createAccountDialog } from "./account.js";
+
 const $ = (selector) => document.querySelector(selector);
 
 let storage = null;
@@ -194,7 +197,18 @@ function mirror(axis) {
   toast(`${store.selected?.name ?? `${store.selection.length} kopior`} ligger på andra sidan med samma avstånd.`);
 }
 
-function replaceProject(project, message) {
+async function replaceProject(project, message) {
+  if (cloud.user) {
+    // Med konto blir det en ny ritning; den öppna ligger kvar under Mina ritningar.
+    try {
+      await cloud.startNew(project);
+    } catch (err) {
+      return toast(err.message);
+    }
+    setMulti(false);
+    scene?.fit();
+    return toast(`${message} Den förra ligger kvar under Mina ritningar.`);
+  }
   const hadParts = store.project.parts.length > 0;
   setMulti(false);
   store.replace(project);
@@ -213,9 +227,22 @@ $("#import-file").addEventListener("change", async (e) => {
   }
 });
 
+/* ---------- Konto ---------- */
+const cloud = createCloud(store, storage, {
+  onChange: () => account.refresh(),
+  onRecovery: () => account.open("password"),
+  onMessage: toast,
+});
+const account = createAccountDialog(cloud, toast);
+actions.account = () => account.open();
+cloud.start().then(
+  () => { $("#account-button").disabled = false; },
+  (err) => console.error("Kontodelen kunde inte laddas", err), // resten av appen fungerar ändå
+);
+
 /* ---------- Kortkommandon ---------- */
 document.addEventListener("keydown", (e) => {
-  if (!$("#print-view").hidden || e.target.closest("input, select, textarea")) return;
+  if (!$("#print-view").hidden || $("#account-dialog").open || e.target.closest("input, select, textarea")) return;
   const mod = e.ctrlKey || e.metaKey;
   const key = e.key.toLowerCase();
   if (mod && key === "z") { e.preventDefault(); e.shiftKey ? store.redo() : store.undo(); }

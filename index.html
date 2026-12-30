@@ -28,6 +28,10 @@
       <button type="button" class="icon-button" data-action="redo" aria-label="Gör om" title="Gör om (Ctrl+Skift+Z)">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6 5 5-5 5M20 11H10a5 5 0 0 0 0 10h3"/></svg>
       </button>
+      <button type="button" id="account-button" class="account-button" data-action="account" aria-label="Logga in" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.5 3.5-7 8-7s8 2.5 8 7"/></svg>
+        <span>Logga in</span>
+      </button>
       <button type="button" class="desktop-only topbar-print" data-action="print">Utskriftsvänlig ritning</button>
     </div>
   </header>
@@ -134,7 +138,7 @@
         <label class="row check"><span>Visa yttermått i 3D-vyn</span><input type="checkbox" id="show-dims"></label>
 
         <h2>Projekt</h2>
-        <p class="hint">Ritningen sparas automatiskt i den här webbläsaren. Exportera en fil för säkerhetskopia eller för att flytta den.</p>
+        <p class="hint">Ritningen sparas automatiskt i den här webbläsaren, och i ditt konto när du är inloggad. Exportera en fil för säkerhetskopia eller för att flytta den.</p>
         <div class="button-grid">
           <button type="button" class="primary wide" data-action="print">Utskriftsvänlig ritning</button>
           <button type="button" data-action="export">Exportera JSON</button>
@@ -147,6 +151,13 @@
     </div>
   </aside>
 </div>
+
+<dialog id="account-dialog" class="account-dialog" aria-label="Konto">
+  <button type="button" id="account-close" class="icon-button" aria-label="Stäng">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+  </button>
+  <div id="account-body"></div>
+</dialog>
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 <div id="print-view" class="print-view" role="dialog" aria-modal="true" aria-label="Utskriftsvänlig ritning" hidden></div>

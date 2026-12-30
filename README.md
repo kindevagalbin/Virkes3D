@@ -46,6 +46,14 @@ Välj **Mät** och tryck på två ställen: hörn, kanter eller ytor. Linjalen u
 
 Under **Redigera → Läge** kan delen vridas till valfri vinkel. Under **Kapvinklar** får varje ände en egen vinkel över bredden och tjockleken, räknat från ett rakt kap (0°). **Vågrätt** och **Lodrätt** räknar ut kapet från delens lutning, till exempel för ett lutande ben mot golvet. Längden är alltid längsta måttet, spets till spets, och vinklarna står i kaplistan.
 
+## Konto
+
+Konton och sparade ritningar ligger i Supabase. Utan konto fungerar appen som vanligt och sparar i webbläsaren.
+
+1. Kör `supabase/schema.sql` i **SQL Editor**. Skriptet ser till att varje konto bara når sina egna ritningar.
+2. Ange sidans adress under **Authentication → URL Configuration**, både som **Site URL** och under **Redirect URLs**.
+3. Projektets adress och öppna nyckel står i `js/config.js`. Lägg aldrig en `secret`- eller `service_role`-nyckel i koden.
+
 ## Så räknas måtten
 
 - X = bredd åt höger, Y = höjd uppåt, Z = djup framåt. En scenenhet är exakt 1 mm.
@@ -62,6 +70,7 @@ Under **Redigera → Läge** kan delen vridas till valfri vinkel. Under **Kapvin
 | `js/cutlist.js`, `js/cutlist-view.js` | Beräkning och tabeller |
 | `js/ui.js`, `js/app.js` | Paneler, formulär och knappar |
 | `js/print.js` | Utskriftsvänlig ritning |
+| `js/cloud.js`, `js/account.js`, `js/config.js` | Konto, molnsparning och kontodialog |
 | `js/example.js` | Exempelmöbeln |
 
 Three.js r188 (MIT, se `vendor/three/LICENSE`) är minifierad med esbuild från npm-paketet.

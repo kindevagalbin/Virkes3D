@@ -502,6 +502,18 @@ export class Store {
     this.emit();
   }
 
+  /** Som replace, men utan att den förra ritningen går att ångra tillbaka. */
+  reset(project) {
+    this.project = project;
+    this.selectedIds = [];
+    this.rulers = [];
+    this.pendingPlace = null;
+    this.history = [JSON.stringify(project)];
+    this.cursor = 0;
+    this.save();
+    this.emit();
+  }
+
   travel(delta) {
     this.commit();
     const target = this.cursor + delta;
