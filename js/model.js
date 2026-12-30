@@ -285,32 +285,75 @@ function nearestOn(p, shape) {
 }
 
 /**
- * Kortaste avståndet mellan två ställen. Ett ställe är { id, idx, offset }:
- * delens id, vilka av dess hörn som bildar hörnet/kanten/ytan och var man
- * tryckte räknat från delens mitt. Följer med när delarna flyttas.
- *
- * ruler.along = 0, 1 eller 2 mäter rakt i sidled, höjd eller djup. Då är `to`
- * punkten rakt framför `from` och `corner` stället på delen som den motsvarar.
+ * Ett ställe är { id, idx, offset }: delens id, vilka av dess hörn som bildar
+ * hörnet/kanten/ytan man tryckte på, och trycket räknat från delens mitt.
+ * Därför följer linjalen med när delarna flyttas.
+ */
+function locate(parts, place) {
+  const part = parts.find((p) => p.id === place.id);
+  if (!part) return null;
+  const all = worldCorners(part);
+  const shape = place.idx.map((i) => all[i]);
+  return { shape, tap: nearestOn(add(partCenter(part), place.offset), shape) };
+}
+
+/**
+ * Var stället ligger längs en axel. Går kanten eller ytan tvärs mot axeln är
+ * svaret entydigt (sharp). Löper den längs axeln gäller den ände som ligger
+ * närmast trycket, så att man alltid mäter från en verklig kant.
+ */
+function edgeAlong({ shape, tap }, axis) {
+  const values = shape.map((p) => p[axis]);
+  const lo = Math.min(...values), hi = Math.max(...values);
+  const sharp = hi - lo < 0.01;
+  const value = sharp || tap[axis] - lo <= hi - tap[axis] ? lo : hi;
+  const [first, ...rest] = shape.filter((p) => Math.abs(p[axis] - value) < 0.01);
+  return { value, sharp, point: sharp ? tap : nearestOnSegment(tap, first, rest.at(-1) ?? first) };
+}
+
+/**
+ * Mäter mellan två ställen. ruler.along = 0, 1 eller 2 mäter rakt i sidled,
+ * höjd eller djup; null ger kortaste avståndet (snett). Måttet går mellan from
+ * och to, och anchor är stället på den första delen som from syftar rakt ut från.
  */
 export function measure(parts, ruler) {
-  const [a, b] = [ruler.a, ruler.b].map((place) => {
-    const part = parts.find((p) => p.id === place.id);
-    if (!part) return null;
-    const all = worldCorners(part);
-    return { shape: place.idx.map((i) => all[i]), tap: add(partCenter(part), place.offset) };
-  });
+  const a = locate(parts, ruler.a), b = locate(parts, ruler.b);
   if (!a || !b) return null;
+  if (Number.isInteger(ruler.along)) {
+    const start = edgeAlong(a, ruler.along), stop = edgeAlong(b, ruler.along);
+    const from = stop.point.map((v, i) => (i === ruler.along ? start.value : v));
+    return { from, to: stop.point, anchor: start.point, distance: round(Math.abs(stop.value - start.value)) };
+  }
   // Gå fram och tillbaka mellan formerna tills avståndet inte minskar mer.
-  let from = nearestOn(a.tap, a.shape), to = nearestOn(from, b.shape);
+  let from = a.tap, to = nearestOn(from, b.shape);
   for (let i = 0; i < 400; i++) {
     const before = dist(from, to);
     from = nearestOn(to, a.shape);
     to = nearestOn(from, b.shape);
     if (before - dist(from, to) < 1e-7) break;
   }
-  const corner = to;
-  if (Number.isInteger(ruler.along)) to = from.map((v, i) => (i === ruler.along ? corner[i] : v));
-  return { from, to, corner, distance: round(dist(from, to)) };
+  return { from, to, anchor: from, distance: round(dist(from, to)) };
+}
+
+/**
+ * Riktningen man troligen vill mäta: helst en där båda kanterna är entydiga,
+ * sedan den längsta. Där delarna ligger an mot varandra finns inget avstånd
+ * att mäta (det skulle bara ge den ena delens egen tjocklek).
+ */
+function likelyDirection(parts, ruler) {
+  // Hörn till hörn på samma del är en diagonal.
+  if (ruler.a.id === ruler.b.id && ruler.a.idx.length + ruler.b.idx.length === 2) return null;
+  const a = locate(parts, ruler.a), b = locate(parts, ruler.b);
+  const [boxA, boxB] = [ruler.a, ruler.b].map((place) => partBounds(parts.find((p) => p.id === place.id)));
+  const touching = (axis) => ruler.a.id !== ruler.b.id
+    && Math.min(Math.abs(boxA.max[axis] - boxB.min[axis]), Math.abs(boxB.max[axis] - boxA.min[axis])) < 0.5;
+  return [0, 1, 2]
+    .map((axis) => {
+      const start = edgeAlong(a, axis), stop = edgeAlong(b, axis);
+      const distance = Math.abs(stop.value - start.value);
+      return { axis, distance, rank: distance < 0.5 ? -2 : touching(axis) ? -1 : start.sharp + stop.sharp };
+    })
+    .sort((p, q) => q.rank - p.rank || q.distance - p.distance)[0].axis;
 }
 
 /* ---------- Skapa och kontrollera data ---------- */
@@ -547,12 +590,7 @@ export class Store {
       return null;
     }
     const ruler = { id: newId(), a: first, b: place, along: null, direction: null };
-    // Rakt mått är nästan alltid det man vill ha. Hörn till hörn mäts snett (diagonal).
-    if (first.idx.length > 1 || place.idx.length > 1) {
-      const { from, to } = measure(this.project.parts, ruler);
-      const size = minus(to, from).map(Math.abs);
-      ruler.along = size.indexOf(Math.max(...size));
-    }
+    ruler.along = likelyDirection(this.project.parts, ruler);
     const result = measure(this.project.parts, ruler);
     this.pendingPlace = null;
     this.rulers = [...this.rulers, ruler].slice(-8);

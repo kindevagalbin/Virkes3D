@@ -262,7 +262,7 @@ test("spegelkopia: exakt spegelbild i alla lutningar och kap", () => {
   assert.equal(store.mirrorSelected(0), "mitten");
 });
 
-test("linjal: rakt mått flyttar bara i den riktningen, hörn till hörn mäts snett", () => {
+test("linjal: rakt mått flyttar bara i den riktningen, diagonal på samma del", () => {
   const store = new Store(normalizeProject({ parts: [
     { id: "t", name: "Topp", type: "skiva", length: 1000, width: 400, thickness: 28, y: 422 },
     { id: "b", name: "Ben", type: "regel", length: 422, width: 45, thickness: 45, rz: 90, x: 80 },
@@ -277,4 +277,24 @@ test("linjal: rakt mått flyttar bara i den riktningen, hörn till hörn mäts s
   near(measure(store.project.parts, store.rulers[0]).distance, Math.hypot(120, 28));
   store.addPlace({ id: "t", idx: [2], offset: [0, 0, 0] });
   near(store.addPlace({ id: "t", idx: [7], offset: [0, 0, 0] }).distance, Math.hypot(1000, 400));
+});
+
+test("linjal: mellan delar som sitter ihop, från kanten närmast trycket", () => {
+  const parts = normalizeProject({ parts: [
+    { id: "t", name: "Topp", type: "skiva", length: 1000, width: 400, thickness: 28, y: 422 },
+    { id: "b", name: "Ben", type: "regel", length: 422, width: 45, thickness: 45, rz: 90, x: 80, z: 355 },
+  ] }).parts;
+  const run = (a, b) => {
+    const store = new Store(normalizeProject({ parts }));
+    store.addPlace(a);
+    const { distance } = store.addPlace(b);
+    return [distance, store.rulers[0].along];
+  };
+  // Toppens långa framkant nära vänster ände → benets framsida, överst och närmast vänsterkanten.
+  assert.deepEqual(run({ id: "t", idx: [3, 7], offset: [-480, 14, 200] }, { id: "b", idx: [1, 3, 7, 5], offset: [-15, 150, 22.5] }), [80, 0]);
+  // Åt andra hållet, och från toppens hörn till lågt på benet.
+  assert.deepEqual(run({ id: "b", idx: [1, 3, 7, 5], offset: [-15, 150, 22.5] }, { id: "t", idx: [3], offset: [-500, 14, 200] }), [80, 0]);
+  assert.deepEqual(run({ id: "t", idx: [3], offset: [-500, 14, 200] }, { id: "b", idx: [1, 3, 7, 5], offset: [-15, -190, 22.5] }), [80, 0]);
+  const across = measure(parts, { along: 0, a: { id: "t", idx: [3, 7], offset: [480, 14, 200] }, b: { id: "b", idx: [1, 3, 7, 5], offset: [15, 0, 22.5] } });
+  assert.equal(across.distance, 1000 - 125); // högra änden till benets högra sida
 });

@@ -50,7 +50,10 @@ try {
     onPlace: (place) => {
       if (!place) return toast("Tryck på en kant, ett hörn eller en yta på en del.");
       const result = store.addPlace(place);
-      if (!result) return toast("Tryck på det du vill mäta till.");
+      if (!result) {
+        const name = store.project.parts.find((p) => p.id === place.id)?.name.trim() || "delen";
+        return toast(`Mäter från ${name}. Tryck nu på delen du vill mäta till.`);
+      }
       if (isMobile.matches && document.body.dataset.drawer !== "closed") {
         setTab("redigera"); // där syns avståndet, så inget meddelande får täcka fältet
         $("#toast").classList.remove("show");

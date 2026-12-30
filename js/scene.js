@@ -451,14 +451,16 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
   function updateRulers(cam, pixelHeight, scale, withPending = true) {
     const start = withPending ? shapeOf(pending) : null;
     const measures = rulers.map((r) => measure(parts, r));
-    // Tunna linjer: konturen av första trycket, och hjälplinjen från raka mått till delen.
-    const thin = measures.flatMap((m) => (m ? [new THREE.Vector3(...m.to), new THREE.Vector3(...m.corner)] : []));
+    // Konturen av första trycket, tills linjalen är klar.
+    const thin = [];
     if (start) start.points.forEach((p, i) => thin.push(p, start.points[(i + 1) % start.points.length]));
     outline.visible = thin.length > 0;
     if (outline.visible) {
       outline.geometry.dispose();
       outline.geometry = new THREE.BufferGeometry().setFromPoints(thin);
     }
+    // Hjälplinjer från den första delen ut till måttet, som på en måttsatt ritning.
+    const guides = measures.filter((m) => m && Math.hypot(...m.anchor.map((v, i) => v - m.from[i])) > 0.5);
     const lines = measures.map((m) => m && {
       from: new THREE.Vector3(...m.from), to: new THREE.Vector3(...m.to), text: `${formatNumber(m.distance, 1)} mm`,
     });
@@ -466,6 +468,7 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
       const at = start.points.length === 1 ? start.points[0] : start.tap;
       lines.push({ from: at, to: at, text: null });
     }
+    for (const m of guides) lines.push({ from: new THREE.Vector3(...m.anchor), to: new THREE.Vector3(...m.from), text: null, guide: true });
     for (let i = 0; i < Math.max(lines.length, rulerViews.length); i++) {
       const { line, dots, label } = rulerView(i);
       const m = lines[i];
@@ -479,11 +482,12 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
       if (line.visible) {
         line.position.copy(middle);
         line.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), m.to.clone().sub(m.from).normalize());
-        line.scale.set(1.3 * mm, length, 1.3 * mm);
+        const thickness = (m.guide ? 0.6 : 1.4) * mm;
+        line.scale.set(thickness, length, thickness);
       }
       dots.forEach((dot, j) => {
         dot.position.copy(j ? m.to : m.from);
-        dot.scale.setScalar(4.5 * mm);
+        dot.scale.setScalar((m.guide && j ? 1 : 4.5) * mm);
       });
       if (!m.text) continue;
       setLabel(label, m.text);
@@ -495,36 +499,47 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
 
   /** Hörnet, kanten eller ytan man trycker på. Hörn och kanter har företräde nära pekaren. */
   function placeAt(point, isTouch) {
-    const offsets = [[0, 0]];
-    if (isTouch) for (let i = 0; i < 8; i++) offsets.push([12 * Math.cos((i * Math.PI) / 4), 12 * Math.sin((i * Math.PI) / 4)]);
-    let hit;
-    for (const [dx, dy] of offsets) {
+    const hitAt = (dx, dy) => {
       aim({ x: point.x + dx, y: point.y + dy });
-      hit = raycaster.intersectObjects([...meshes.values()], false)[0];
-      if (hit) break;
+      return raycaster.intersectObjects([...meshes.values()], false)[0];
+    };
+    const direct = hitAt(0, 0);
+    if (direct) return placeOn(direct, point, isTouch).place;
+    if (!isTouch) return null;
+    // Fingret hamnade precis utanför: ta den kant runt omkring som ligger närmast.
+    let best = null;
+    for (let i = 0; i < 12; i++) {
+      const hit = hitAt(12 * Math.cos((i * Math.PI) / 6), 12 * Math.sin((i * Math.PI) / 6));
+      const found = hit && placeOn(hit, point, isTouch);
+      if (found && (!best || found.d < best.d)) best = found;
     }
-    if (!hit) return null;
+    return best && best.place;
+  }
+
+  /** Stället på den träffade ytan, och hur många bildpunkter bort närmaste kant ligger. */
+  function placeOn(hit, point, isTouch) {
     const part = parts.find((p) => p.id === hit.object.userData.id);
     const face = FACES[Math.floor(hit.faceIndex / 2)];
-    const all = worldCorners(part);
+    const all = worldCorners(part).map((c) => new THREE.Vector3(...c));
+    const at = new THREE.Vector2(point.x, point.y);
     const screen = face.map((i) => {
-      const p = new THREE.Vector3(...all[i]).project(camera);
+      const p = all[i].clone().project(camera);
       return new THREE.Vector2(((p.x + 1) / 2) * width, ((1 - p.y) / 2) * height);
     });
-    const at = new THREE.Vector2(point.x, point.y);
-    const nearest = (list, limit) => {
-      const best = list.reduce((a, b) => (b.d < a.d ? b : a));
-      return best.d <= limit ? best.idx : null;
-    };
-    const cornerIdx = nearest(face.map((idx, i) => ({ idx: [idx], d: at.distanceTo(screen[i]) })), isTouch ? 13 : 8);
-    const edgeIdx = nearest(face.map((idx, i) => {
-      const a = screen[i], b = screen[(i + 1) % 4];
-      const ab = b.clone().sub(a);
-      const t = ab.lengthSq() ? THREE.MathUtils.clamp(at.clone().sub(a).dot(ab) / ab.lengthSq(), 0, 1) : 0;
-      return { idx: [idx, face[(i + 1) % 4]], d: at.distanceTo(a.clone().addScaledVector(ab, t)) };
-    }), isTouch ? 20 : 10);
+    const nearest = (list) => list.reduce((a, b) => (b.d < a.d ? b : a));
+    const corner = nearest(face.map((idx, i) => ({ idx: [idx], d: at.distanceTo(screen[i]), spot: all[idx] })));
+    const edge = nearest(face.map((idx, i) => {
+      const j = (i + 1) % 4;
+      const ab = screen[j].clone().sub(screen[i]);
+      const t = ab.lengthSq() ? THREE.MathUtils.clamp(at.clone().sub(screen[i]).dot(ab) / ab.lengthSq(), 0, 1) : 0;
+      return { idx: [idx, face[j]], d: at.distanceTo(screen[i].clone().addScaledVector(ab, t)), spot: all[idx].clone().lerp(all[face[j]], t) };
+    }));
+    // Hörnet vinner bara om det ligger nästan lika nära som kanten, annars tar smala delar fel sida.
+    const chosen = corner.d <= Math.min(isTouch ? 18 : 9, edge.d + (isTouch ? 7 : 4)) ? corner
+      : edge.d <= (isTouch ? 20 : 10) ? edge
+      : { idx: face, spot: hit.point };
     const center = partCenter(part);
-    return { id: part.id, idx: cornerIdx ?? edgeIdx ?? face, offset: hit.point.toArray().map((v, i) => v - center[i]) };
+    return { d: edge.d, place: { id: part.id, idx: chosen.idx, offset: chosen.spot.toArray().map((v, i) => v - center[i]) } };
   }
 
   /* ---------- Ritning ---------- */
@@ -799,6 +814,11 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
     },
     setDragMode(mode) { dragMode = mode; controls.enableRotate = true; requestRender(); },
     setLocked(on) { locked = on; controls.enabled = !on; if (on) stopGlide(); },
+    /** Skärmposition för en punkt i rummet (används av webbläsartesterna). */
+    screenPoint: (...xyz) => {
+      const p = new THREE.Vector3(...xyz).project(camera);
+      return [((p.x + 1) / 2) * width, ((1 - p.y) / 2) * height];
+    },
     /** Skärmposition för handtagen (används av webbläsartesterna). */
     handlePositions: () =>
       handles.filter((h) => h.group.visible).map((h) => {

@@ -38,7 +38,7 @@ Tryck på **Markera flera** och sedan på delarna, i listan eller i 3D-vyn. På 
 
 ## Mäta och spegla
 
-Välj **Mät** och tryck på två ställen: hörn, kanter eller ytor. Linjalen mäter rakt i sidled, höjd eller djup, eller snett mellan två hörn, och räknar om medan delarna flyttas. Riktningen kan bytas under **Redigera**. Där kan avståndet också skrivas in, då flyttas den andra delen dit. Linjaler sparas inte i filen.
+Välj **Mät** och tryck på två ställen: hörn, kanter eller ytor. Linjalen utgår från kanten närmast trycket och mäter rakt i sidled, höjd eller djup, eller snett mellan två hörn, och räknar om medan delarna flyttas. Riktningen kan bytas under **Redigera**. Där kan avståndet också skrivas in, då flyttas den andra delen dit. Linjaler sparas inte i filen.
 
 **Spegelkopia på andra sidan** kopierar markerade delar till motsatt sida av resten av möbeln, med samma avstånd till kanten och speglade vinklar.
 
