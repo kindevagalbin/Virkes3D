@@ -92,6 +92,11 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 .view-buttons button:last-child { border-radius: 0 var(--radius) var(--radius) 0; }
 .tool-buttons { top: 12px; right: 12px; flex-direction: column; gap: 6px; }
 .tool-buttons button { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+.mode-buttons { display: flex; }
+.mode-buttons button { flex: 1; justify-content: center; }
+.mode-buttons button:first-child { border-radius: var(--radius) 0 0 var(--radius); }
+.mode-buttons button:last-child { border-radius: 0 var(--radius) var(--radius) 0; margin-left: -1px; }
+.mode-buttons button[aria-pressed="true"] { position: relative; background: var(--accent); color: #fff; }
 .axis-gizmo { position: absolute; left: 10px; bottom: 10px; width: 84px; height: 84px; pointer-events: none; }
 .axis-gizmo line { stroke-width: 2.5; }
 .axis-gizmo text { stroke: none; font-size: 12px; font-weight: 700; text-anchor: middle; dominant-baseline: central; }
@@ -225,6 +230,7 @@ td { overflow-wrap: anywhere; }
 
 @media (max-width: 359px) {
   .tabs button, .view-buttons button, .tool-buttons button { font-size: 13px; }
+  .tool-buttons b { display: none; } /* färgen visar att låset är på */
 }
 .viewport:has(.empty-state:not([hidden])) .tool-buttons { display: none; }
 

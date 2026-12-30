@@ -40,7 +40,10 @@
       <button type="button" data-view="ovanifran" aria-pressed="false">Ovanifrån</button>
     </div>
     <div class="tool-buttons">
-      <button type="button" data-action="drag-mode" aria-pressed="true"><span>Dra-läge</span><b></b></button>
+      <div class="mode-buttons" role="group" aria-label="Dra-läge">
+        <button type="button" data-mode="flytta" aria-pressed="false">Flytta</button>
+        <button type="button" data-mode="storlek" aria-pressed="false">Storlek</button>
+      </div>
       <button type="button" data-action="lock" aria-pressed="false"><span>Lås kamera</span><b></b></button>
       <button type="button" data-action="fit">Visa allt</button>
     </div>

@@ -4,7 +4,7 @@
  */
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { extents, lengthAxis, totalBounds, formatNumber } from "./model.js";
+import { extents, dimAxis, totalBounds, formatNumber } from "./model.js";
 import { finishKey, finishMaterial, finishOf, TEXTURE_MM } from "./finishes.js";
 
 const ACCENT = "#1257b8";
@@ -95,7 +95,7 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
   controls.maxZoom = 60;
   controls.addEventListener("change", requestRender);
 
-  let dragMode = true;
+  let dragMode = null; // null, "flytta" eller "storlek"
   let locked = false;
 
   /** Stoppar kamerans efterglidning direkt, utan att bilden hoppar. */
@@ -263,25 +263,31 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
     mesh.children[0].material.dispose();
   }
 
-  /* ---------- Draghandtag i båda ändar av markerad del ---------- */
+  /* ---------- Pilar på markerad del ---------- */
   const overlayMaterial = (color) => new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true });
-  const handles = [1, -1].map((end) => {
+  /** Pil som pekar längs +Y; storleken är i bildpunkter och skalas vid ritning. */
+  function makeHandle(spec, color) {
     const group = new THREE.Group();
-    // Pil som pekar längs +Y; storleken är i bildpunkter och skalas vid ritning.
-    const arrow = (grow, color, order) => {
-      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.42 + grow, 0.75 + grow * 2.2, 20), overlayMaterial(color));
-      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.15 + grow, 0.15 + grow, 0.5 + grow, 12), overlayMaterial(color));
+    const arrow = (grow, fill, order) => {
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.42 + grow, 0.75 + grow * 2.2, 20), overlayMaterial(fill));
+      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.15 + grow, 0.15 + grow, 0.5 + grow, 12), overlayMaterial(fill));
       cone.position.y = 0.75;
       stem.position.y = 0.2;
       cone.renderOrder = stem.renderOrder = order;
       group.add(cone, stem);
     };
     arrow(0.08, "#ffffff", 20); // vit kontur så att pilen syns mot alla träslag
-    arrow(0, ACCENT, 21);
+    arrow(0, color, 21);
     group.visible = false;
     scene.add(group);
-    return { end, group, base: new THREE.Vector3(), dir: new THREE.Vector3() };
-  });
+    return { ...spec, group, base: new THREE.Vector3(), dir: new THREE.Vector3() };
+  }
+  const handles = [
+    // Storlek: båda ändarna av längden, och för skivor även bredden.
+    ...["length", "width"].flatMap((key) => [1, -1].map((end) => makeHandle({ mode: "storlek", key, end }, ACCENT))),
+    // Flytta: en pil per riktning i samma färger som axlarna.
+    ...["#b93524", "#2f7a33", "#1f5bbd"].map((color, axis) => makeHandle({ mode: "flytta", axis }, color)),
+  ];
   const coarse = window.matchMedia("(pointer: coarse)");
 
   /** Hur många mm en bildpunkt motsvarar vid en punkt i scenen. */
@@ -297,19 +303,20 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
       : cam.position.clone().sub(point).normalize();
 
   function updateHandles() {
-    const visible = Boolean(selected && dragMode);
-    for (const h of handles) h.group.visible = visible;
-    if (!visible) return;
-    const { axis, sign } = lengthAxis(selected);
-    const e = extents(selected);
-    const center = new THREE.Vector3(selected.x + e[0] / 2, selected.y + e[1] / 2, selected.z + e[2] / 2);
     for (const h of handles) {
-      h.dir.set(0, 0, 0).setComponent(axis, sign * h.end);
-      h.base.copy(center).addScaledVector(h.dir, selected.length / 2);
+      h.group.visible = Boolean(selected) && h.mode === dragMode && !(h.key === "width" && selected.type === "regel");
+      if (!h.group.visible) continue;
+      const { axis, sign } = h.mode === "flytta" ? { axis: h.axis, sign: 1 } : dimAxis(selected, h.key);
+      const direction = sign * (h.end ?? 1);
+      const e = extents(selected);
+      h.dir.set(0, 0, 0).setComponent(axis, direction);
+      h.base
+        .set(selected.x + e[0] / 2, selected.y + e[1] / 2, selected.z + e[2] / 2)
+        .addScaledVector(h.dir, e[axis] / 2);
       const mm = mmPerPixel(h.base, camera, height);
       h.group.position.copy(h.base).addScaledVector(h.dir, 4 * mm);
       h.group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), h.dir);
-      h.group.scale.setScalar(mm * (coarse.matches ? 40 : 28));
+      h.group.scale.setScalar(mm * (coarse.matches ? 32 : 28));
       h.group.visible = Math.abs(h.dir.dot(toCamera(h.base, camera))) < END_ON;
       h.group.updateMatrixWorld();
     }
@@ -465,7 +472,7 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
 
   /** Var på den markerade delen pekaren träffar, eller null. Pekskärm får lite marginal. */
   function bodyAt(point, isTouch) {
-    if (!dragMode || !selected) return null;
+    if (dragMode !== "flytta" || !selected) return null;
     const offsets = [[0, 0]];
     if (isTouch) for (let i = 0; i < 8; i++) offsets.push([14 * Math.cos((i * Math.PI) / 4), 14 * Math.sin((i * Math.PI) / 4)]);
     for (const [dx, dy] of offsets) {
@@ -514,13 +521,15 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
     const base = h.base.clone(), dir = h.dir.clone();
     const offset = axisOffset(point, base, dir);
     if (offset === null) return;
-    drag = { id: e.pointerId, end: h.end, base, dir, offset, length: selected.length };
+    drag = { id: e.pointerId, handle: h, base, dir, offset, size: selected[h.key], from: [selected.x, selected.y, selected.z] };
     tap = null;
     stopGlide();
     controls.enabled = false;
     canvas.setPointerCapture(e.pointerId);
     canvas.style.cursor = "grabbing";
   };
+  /** Snäpper inom 9 bildpunkter, men högst 15 mm så att små skärmar inte blir för grova. */
+  const snapDistance = (at) => Math.min(15, 9 * mmPerPixel(at, camera, height));
   const isBeyondTap = (point) => Math.hypot(point.x - tap.x, point.y - tap.y) > (tap.isTouch ? 10 : 4);
 
   const onMove = (e) => {
@@ -537,14 +546,17 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
       const now = e.pointerId === drag.id && planePoint(point, drag);
       if (!now) return;
       const target = drag.from.map((v, i) => (i === drag.axis ? null : v + now.getComponent(i) - drag.start.getComponent(i)));
-      // Snäpper inom 9 bildpunkter, men högst 15 mm så att små skärmar inte blir för grova.
-      onMovePart(target, Math.min(15, 9 * mmPerPixel(now, camera, height)));
+      onMovePart(target, snapDistance(now));
       return;
     }
     if (drag) {
       if (e.pointerId !== drag.id) return;
       const offset = axisOffset(point, drag.base, drag.dir);
-      if (offset !== null) onResize(drag.length + offset - drag.offset, drag.end);
+      if (offset === null) return;
+      const { handle } = drag;
+      const moved = offset - drag.offset;
+      if (handle.mode === "storlek") onResize(handle.key, drag.size + moved, handle.end);
+      else onMovePart(drag.from.map((v, i) => (i === handle.axis ? v + moved : null)), snapDistance(drag.base));
       return;
     }
     if (tap && isBeyondTap(point)) {
@@ -633,15 +645,15 @@ export function createScene(container, { onSelect, onResize, onMove: onMovePart,
     fit: () => fit(),
     get view() { return view; },
     get lengthIsEndOn() {
-      return Boolean(selected && dragMode && handles.every((h) => !h.group.visible));
+      return Boolean(selected) && dragMode === "storlek" && !handles.some((h) => h.key === "length" && h.group.visible);
     },
-    setDragMode(on) { dragMode = on; controls.enableRotate = true; requestRender(); },
+    setDragMode(mode) { dragMode = mode; controls.enableRotate = true; requestRender(); },
     setLocked(on) { locked = on; controls.enabled = !on; if (on) stopGlide(); },
     /** Skärmposition för handtagen (används av webbläsartesterna). */
     handlePositions: () =>
       handles.filter((h) => h.group.visible).map((h) => {
         const p = new THREE.Vector3(0, 0.55, 0).applyMatrix4(h.group.matrixWorld).project(camera);
-        return { end: h.end, x: ((p.x + 1) / 2) * width, y: ((1 - p.y) / 2) * height };
+        return { key: h.key, end: h.end, axis: h.axis, x: ((p.x + 1) / 2) * width, y: ((1 - p.y) / 2) * height };
       }),
   };
 }

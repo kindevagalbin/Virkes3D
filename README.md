@@ -27,7 +27,10 @@ Gå sedan till **Settings → Pages**, välj **Deploy from a branch**, `main` oc
 
 ## Flytta och ändra längd i 3D
 
-Slå på **Dra-läge** och markera en del. Dra i pilarna för att ändra längden, eller i själva delen för att flytta den. Den rör sig i den yta du tar tag i (ovansidan: längs golvet, framsidan: i sidled och höjd) och snäpper mot golvet och andra delars kanter.
+Markera en del och välj läge i 3D-vyn. Tryck på samma knapp igen för att stänga av läget.
+
+- **Flytta:** dra i en pil för att flytta i en riktning (röd = sidled, grön = höjd, blå = djup), eller i själva delen för att flytta den fritt i ytan du tar tag i. Den snäpper mot golvet och andra delars kanter. Måtten ändras aldrig.
+- **Storlek:** dra i pilarna för att ändra längden, och för skivor även bredden. Motsatt kant ligger still.
 
 ## Så räknas måtten
 

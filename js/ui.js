@@ -1,6 +1,6 @@
 /** Paneler, formulär och flikar. Läser från och skriver till Store. */
 import {
-  TYPES, LIMITS, extents, lengthAxis, resizeLength, rotationMatrix,
+  TYPES, LIMITS, rotationMatrix,
   parseNumber, formatInput, formatNumber as f, round,
 } from "./model.js";
 import { FINISHES, finishKey } from "./finishes.js";
@@ -182,7 +182,7 @@ function initEditForm(store) {
     el("h3", {}, "Position"),
     ...position.map((x) => x.node),
     el("button", { type: "button", onclick: () => change((p) => (p.y = 0)) }, "Ställ på golvet (Y = 0)"),
-    el("p", { className: "hint" }, "Du kan också slå på Dra-läge och dra delen i 3D-vyn. Den följer ytan du tar tag i: ovansidan längs golvet, framsidan i sidled och höjd. Positionen är delens hörn längst till vänster, längst ned och längst bak. Nollpunkten är där de färgade axlarna möts."),
+    el("p", { className: "hint" }, "Du kan också välja Flytta i 3D-vyn och dra i pilarna eller i delen. Delen följer ytan du tar tag i: ovansidan längs golvet, framsidan i sidled och höjd. Positionen är delens hörn längst till vänster, längst ned och längst bak. Nollpunkten är där de färgade axlarna möts."),
     el("h3", {}, "Yta"),
     el("div", { className: "row" }, el("label", { htmlFor: "del-yta" }, "Ytbehandling"), finish));
 

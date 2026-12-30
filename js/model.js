@@ -85,25 +85,26 @@ export function totalBounds(parts) {
   return { min, max, size: max.map((v, i) => round(v - min[i])) };
 }
 
-/** Vilken världsaxel längden följer (0–2) och åt vilket håll (+1/−1). */
-export function lengthAxis(part) {
-  const column = rotationMatrix(part).map((row) => row[0]);
+/** Vilken världsaxel ett mått följer (0–2) och åt vilket håll (+1/−1). */
+export function dimAxis(part, key) {
+  const local = ["length", "thickness", "width"].indexOf(key);
+  const column = rotationMatrix(part).map((row) => row[local]);
   const axis = column.findIndex((v) => v !== 0);
   return { axis, sign: column[axis] };
 }
 
 /**
- * Ändrar längden genom att flytta ena änden (end = +1 eller −1 längs delens
- * egen längdaxel). Den andra änden ligger kvar exakt där den är.
+ * Ändrar ett mått (key = "length" eller "width") genom att flytta ena kanten
+ * (end = +1 eller −1 längs måttets egen axel). Motsatt kant ligger still.
  */
-export function resizeLength(part, length, end) {
-  const next = round(clamp(length, LIMITS.dimMin, LIMITS.dimMax));
-  const { axis, sign } = lengthAxis(part);
+export function resizePart(part, key, value, end) {
+  const next = round(clamp(value, LIMITS.dimMin, LIMITS.dimMax));
+  const { axis, sign } = dimAxis(part, key);
   if (sign * end < 0) {
-    const key = "xyz"[axis];
-    part[key] = round(part[key] - (next - part.length));
+    const position = "xyz"[axis];
+    part[position] = round(part[position] - (next - part[key]));
   }
-  part.length = next;
+  part[key] = next;
 }
 
 /**

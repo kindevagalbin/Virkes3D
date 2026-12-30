@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  Store, normalizePart, normalizeProject, extents, partBounds, totalBounds, resizeLength, snapMove,
+  Store, normalizePart, normalizeProject, extents, partBounds, totalBounds, resizePart, snapMove,
   parseNumber, formatInput, nextName, loadSaved, STORAGE_KEY,
 } from "../js/model.js";
 import { buildCutlist } from "../js/cutlist.js";
@@ -26,14 +26,14 @@ test("rotation: yttermått för vanliga lägen", () => {
   assert.deepEqual(extents(board({ ry: 90, rz: 90 })), [300, 500, 18]);
 });
 
-test("dra i änden: motsatt ände ligger still i alla 64 lägen", () => {
-  for (const rx of angles) for (const ry of angles) for (const rz of angles) for (const end of [1, -1]) {
+test("ändra storlek: motsatt kant ligger still i alla 64 lägen", () => {
+  for (const rx of angles) for (const ry of angles) for (const rz of angles) for (const end of [1, -1]) for (const key of ["length", "width"]) {
     const part = board({ rx, ry, rz, x: 10, y: 20, z: 30 });
     const before = partBounds(part);
-    resizeLength(part, 640, end);
+    resizePart(part, key, part[key] + 140, end);
     const after = partBounds(part);
     const moved = [...before.min.map((v, i) => after.min[i] - v), ...before.max.map((v, i) => after.max[i] - v)].filter(Boolean);
-    assert.equal(moved.length, 1, `${rx}/${ry}/${rz}/${end}`);
+    assert.equal(moved.length, 1, `${rx}/${ry}/${rz}/${end}/${key}`);
     assert.equal(Math.abs(moved[0]), 140);
   }
 });

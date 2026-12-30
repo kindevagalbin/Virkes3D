@@ -1,5 +1,5 @@
 /** Startpunkt: kopplar ihop lager, 3D-vy, paneler och knappar. */
-import { Store, loadSaved, normalizeProject, emptyProject, resizeLength, snapMove, formatNumber } from "./model.js";
+import { Store, loadSaved, normalizeProject, emptyProject, resizePart, snapMove, formatNumber } from "./model.js";
 import { createScene } from "./scene.js";
 import { initUI, isMobile, setDrawer, setTab, toast } from "./ui.js";
 import { exampleProject } from "./example.js";
@@ -18,11 +18,11 @@ let scene = null;
 try {
   scene = createScene($("#viewport"), {
     onSelect: (id) => store.select(id),
-    onResize: (length, end) => {
+    onResize: (key, size, end) => {
       const { step } = store.project.settings;
-      const snapped = Math.max(step, Math.round(length / step) * step);
-      if (store.selected && snapped !== store.selected.length) {
-        store.update(() => resizeLength(store.selected, snapped, end), false);
+      const snapped = Math.max(step, Math.round(size / step) * step);
+      if (store.selected && snapped !== store.selected[key]) {
+        store.update(() => resizePart(store.selected, key, snapped, end), false);
       }
     },
     onMove: (target, threshold) => {
@@ -72,20 +72,28 @@ for (const b of document.querySelectorAll("[data-view]")) {
     for (const other of document.querySelectorAll("[data-view]")) other.setAttribute("aria-pressed", String(other === b));
   });
 }
-const setToggle = (action, on) => {
-  const b = $(`[data-action=${action}]`);
-  b.setAttribute("aria-pressed", String(on));
-  b.querySelector("b").textContent = on ? "På" : "Av";
-};
-// Pekskärm: dra-läget är av från början så att ett finger vrider kameran.
-let dragMode = !window.matchMedia("(pointer: coarse)").matches;
+// Pekskärm: inget läge är valt från början, så att ett finger vrider kameran.
+let dragMode = window.matchMedia("(pointer: coarse)").matches ? null : "flytta";
 let locked = false;
 const applyModes = () => {
   scene?.setDragMode(dragMode);
   scene?.setLocked(locked);
-  setToggle("drag-mode", dragMode);
-  setToggle("lock", locked);
+  for (const b of document.querySelectorAll("[data-mode]")) b.setAttribute("aria-pressed", String(b.dataset.mode === dragMode));
+  const lock = $("[data-action=lock]");
+  lock.setAttribute("aria-pressed", String(locked));
+  lock.querySelector("b").textContent = locked ? "På" : "Av";
 };
+const MODE_HELP = {
+  flytta: "Dra i pilarna eller i själva delen för att flytta den.",
+  storlek: "Dra i pilarna för att ändra måtten.",
+};
+for (const b of document.querySelectorAll("[data-mode]")) {
+  b.addEventListener("click", () => {
+    dragMode = b.dataset.mode === dragMode ? null : b.dataset.mode; // samma knapp igen stänger av
+    applyModes();
+    if (dragMode) toast(store.selected ? MODE_HELP[dragMode] : "Markera en del så visas pilarna.");
+  });
+}
 applyModes();
 
 /* ---------- Knappar ---------- */
@@ -106,11 +114,6 @@ const actions = {
   },
   "edit-selected": () => setTab("redigera"),
   "drawer-size": () => setDrawer(document.body.dataset.drawer === "tall" ? "half" : "tall"),
-  "drag-mode": () => {
-    dragMode = !dragMode;
-    applyModes();
-    if (dragMode) toast(store.selected ? "Dra i delen för att flytta den, eller i pilarna för att ändra längden." : "Markera en del först. Sedan kan du dra den.");
-  },
   lock: () => { locked = !locked; applyModes(); },
   fit: () => scene?.fit(),
   example: () => replaceProject(exampleProject(), "Exempelmöbeln är laddad."),
