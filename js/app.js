@@ -1,5 +1,5 @@
 /** Startpunkt: kopplar ihop lager, 3D-vy, paneler och knappar. */
-import { Store, loadSaved, normalizeProject, emptyProject, resizeLength } from "./model.js";
+import { Store, loadSaved, normalizeProject, emptyProject, resizeLength, snapMove, formatNumber } from "./model.js";
 import { createScene } from "./scene.js";
 import { initUI, isMobile, setDrawer, setTab, toast } from "./ui.js";
 import { exampleProject } from "./example.js";
@@ -25,7 +25,16 @@ try {
         store.update(() => resizeLength(store.selected, snapped, end), false);
       }
     },
-    onResizeEnd: () => { store.commit(); store.emit(); },
+    onMove: (target, threshold) => {
+      const part = store.selected;
+      if (!part) return;
+      const others = store.project.parts.filter((p) => p !== part);
+      const [x, y, z] = snapMove(part, others, target, { step: store.project.settings.step, threshold });
+      if (x !== part.x || y !== part.y || z !== part.z) store.update(() => Object.assign(part, { x, y, z }), false);
+      // Visa läget medan man drar; måtten kommer tillbaka när man släpper.
+      $("#chip-dims").textContent = `X ${formatNumber(x)}  Y ${formatNumber(y)}  Z ${formatNumber(z)} mm`;
+    },
+    onDragEnd: () => { store.commit(); store.emit(); },
     // Så många pixlar av vyn täcks av knapparna (se style.css).
     getInsets: () => {
       if (!isMobile.matches) return { top: 64, bottom: 72 };
@@ -100,7 +109,7 @@ const actions = {
   "drag-mode": () => {
     dragMode = !dragMode;
     applyModes();
-    if (dragMode) toast(store.selected ? "Dra i pilarna för att ändra längden." : "Markera en del så visas pilar i ändarna.");
+    if (dragMode) toast(store.selected ? "Dra i delen för att flytta den, eller i pilarna för att ändra längden." : "Markera en del först. Sedan kan du dra den.");
   },
   lock: () => { locked = !locked; applyModes(); },
   fit: () => scene?.fit(),

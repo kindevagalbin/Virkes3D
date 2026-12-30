@@ -106,6 +106,33 @@ export function resizeLength(part, length, end) {
   part.length = next;
 }
 
+/**
+ * Var en del hamnar när den dras till target [x, y, z]. Kanterna snäpper mot
+ * andra delars kanter och golvet inom threshold mm, annars mot jämna steg.
+ * Axlar som är null i target rörs inte.
+ */
+export function snapMove(part, others, target, { step, threshold }) {
+  const size = extents(part);
+  const current = [part.x, part.y, part.z];
+  const bounds = others.map(partBounds);
+  return target.map((wanted, i) => {
+    if (wanted === null) return current[i];
+    let best = Math.round(wanted / step) * step;
+    let distance = threshold;
+    const edges = bounds.flatMap((b) => [b.min[i], b.max[i]]);
+    if (i === 1) edges.push(0);
+    for (const edge of edges) {
+      for (const candidate of [edge, edge - size[i]]) {
+        const d = Math.abs(candidate - wanted);
+        if (d < distance) { best = candidate; distance = d; }
+      }
+    }
+    // En del som står på eller över golvet dras inte ned genom det.
+    if (i === 1 && current[1] >= 0) best = Math.max(0, best);
+    return round(clamp(best, -LIMITS.posMax, LIMITS.posMax));
+  });
+}
+
 /* ---------- Skapa och kontrollera data ---------- */
 
 const PART_DEFAULTS = {

@@ -25,6 +25,10 @@ git push -u origin main
 
 Gå sedan till **Settings → Pages**, välj **Deploy from a branch**, `main` och `/ (root)`, och spara. Adressen blir `https://kindevagalbin.github.io/Virkes3D/`. En egen domän anger du på samma sida under **Custom domain**.
 
+## Flytta och ändra längd i 3D
+
+Slå på **Dra-läge** och markera en del. Dra i pilarna för att ändra längden, eller i själva delen för att flytta den. Den rör sig i den yta du tar tag i (ovansidan: längs golvet, framsidan: i sidled och höjd) och snäpper mot golvet och andra delars kanter.
+
 ## Så räknas måtten
 
 - X = bredd åt höger, Y = höjd uppåt, Z = djup framåt. En scenenhet är exakt 1 mm.

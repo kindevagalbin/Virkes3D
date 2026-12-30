@@ -21,7 +21,7 @@ const VIEWS = {
   ovanifran: { dir: [0, 1, 0.0001], ortho: true }, // pytteliten Z ger "framsidan nedåt"
 };
 
-export function createScene(container, { onSelect, onResize, onResizeEnd, onCamera, getInsets }) {
+export function createScene(container, { onSelect, onResize, onMove: onMovePart, onDragEnd, onCamera, getInsets }) {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   const pixelRatio = () => Math.min(window.devicePixelRatio, 2);
   renderer.setPixelRatio(pixelRatio());
@@ -425,11 +425,12 @@ export function createScene(container, { onSelect, onResize, onResizeEnd, onCame
     render();
   }
 
-  /* ---------- Pekare: markera del och dra i handtag ---------- */
+  /* ---------- Pekare: markera, flytta del och dra i handtag ---------- */
   const raycaster = new THREE.Raycaster();
   const pointers = new Set();
   let tap = null;
   let drag = null;
+  let pendingMove = null; // nedtryckt på delen men inte flyttad än
 
   const localPoint = (e) => {
     const r = canvas.getBoundingClientRect();
@@ -440,8 +441,9 @@ export function createScene(container, { onSelect, onResize, onResizeEnd, onCame
   }
 
   /** Närmaste handtag inom träffytan. Mäts på skärmen så att ytan alltid är lika stor. */
-  function handleAt(point, isTouch) {
-    let best = null, bestDistance = isTouch ? 34 : 18;
+  function handleAt(point, isTouch, onBody) {
+    // Mindre träffyta ovanpå själva delen, annars går korta delar inte att flytta.
+    let best = null, bestDistance = onBody ? (isTouch ? 22 : 14) : isTouch ? 34 : 18;
     for (const h of handles) {
       if (!h.group.visible) continue;
       const middle = new THREE.Vector3(0, 0.55, 0).applyMatrix4(h.group.matrixWorld).project(camera);
@@ -461,6 +463,37 @@ export function createScene(container, { onSelect, onResize, onResizeEnd, onCame
     return denominator < 1e-4 ? null : (b * direction.dot(w) - dir.dot(w)) / denominator;
   }
 
+  /** Var på den markerade delen pekaren träffar, eller null. Pekskärm får lite marginal. */
+  function bodyAt(point, isTouch) {
+    if (!dragMode || !selected) return null;
+    const offsets = [[0, 0]];
+    if (isTouch) for (let i = 0; i < 8; i++) offsets.push([14 * Math.cos((i * Math.PI) / 4), 14 * Math.sin((i * Math.PI) / 4)]);
+    for (const [dx, dy] of offsets) {
+      aim({ x: point.x + dx, y: point.y + dy });
+      const hit = raycaster.intersectObjects([...meshes.values()], false)[0];
+      if (hit?.object.userData.id === selected.id) return hit;
+    }
+    return null;
+  }
+
+  /** Förbereder flytt i den yta man tog tag i: ovansida = längs golvet, framsida = i sidled och höjd. */
+  function prepareMove(hit, point, id) {
+    aim(point);
+    const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld).toArray().map(Math.abs);
+    const d = raycaster.ray.direction.toArray().map(Math.abs);
+    let axis = n.indexOf(Math.max(...n));
+    if (d[axis] < 0.2) axis = d.indexOf(Math.max(...d)); // ytan ses nästan från kanten
+    const move = { id, axis, level: hit.point.getComponent(axis), from: [selected.x, selected.y, selected.z] };
+    move.start = planePoint(point, move);
+    return move.start && move;
+  }
+  function planePoint(point, { axis, level }) {
+    aim(point);
+    const { origin: o, direction } = raycaster.ray;
+    const t = (level - o.getComponent(axis)) / direction.getComponent(axis);
+    return Number.isFinite(t) && t > 0 ? o.clone().addScaledVector(direction, t) : null;
+  }
+
   const onDown = (e) => {
     pointers.add(e.pointerId);
     const point = localPoint(e);
@@ -468,9 +501,16 @@ export function createScene(container, { onSelect, onResize, onResizeEnd, onCame
     // I dra-läge på pekskärm får ett finger inte vrida kameran; två fingrar zoomar som vanligt.
     controls.enableRotate = !(dragMode && isTouch && selected);
     tap = pointers.size === 1 && e.button === 0 ? { id: e.pointerId, ...point, isTouch } : null;
+    if (pointers.size > 1) pendingMove = null; // två fingrar = zooma
     if (drag || pointers.size > 1 || e.button !== 0) return;
-    const h = handleAt(point, isTouch);
-    if (!h) return;
+    const body = bodyAt(point, isTouch);
+    const h = handleAt(point, isTouch, Boolean(body));
+    if (!h) {
+      // Flytten börjar först när pekaren rört sig, så att ett tryck fortfarande är ett tryck.
+      pendingMove = body && prepareMove(body, point, e.pointerId);
+      if (pendingMove && !isTouch) controls.enabled = false;
+      return;
+    }
     const base = h.base.clone(), dir = h.dir.clone();
     const offset = axisOffset(point, base, dir);
     if (offset === null) return;
@@ -481,19 +521,40 @@ export function createScene(container, { onSelect, onResize, onResizeEnd, onCame
     canvas.setPointerCapture(e.pointerId);
     canvas.style.cursor = "grabbing";
   };
+  const isBeyondTap = (point) => Math.hypot(point.x - tap.x, point.y - tap.y) > (tap.isTouch ? 10 : 4);
+
   const onMove = (e) => {
     const point = localPoint(e);
+    if (pendingMove && e.pointerId === pendingMove.id && tap && isBeyondTap(point)) {
+      drag = { ...pendingMove, move: true };
+      pendingMove = tap = null;
+      stopGlide();
+      controls.enabled = false;
+      canvas.setPointerCapture(e.pointerId);
+      canvas.style.cursor = "grabbing";
+    }
+    if (drag?.move) {
+      const now = e.pointerId === drag.id && planePoint(point, drag);
+      if (!now) return;
+      const target = drag.from.map((v, i) => (i === drag.axis ? null : v + now.getComponent(i) - drag.start.getComponent(i)));
+      // Snäpper inom 9 bildpunkter, men högst 15 mm så att små skärmar inte blir för grova.
+      onMovePart(target, Math.min(15, 9 * mmPerPixel(now, camera, height)));
+      return;
+    }
     if (drag) {
       if (e.pointerId !== drag.id) return;
       const offset = axisOffset(point, drag.base, drag.dir);
       if (offset !== null) onResize(drag.length + offset - drag.offset, drag.end);
       return;
     }
-    if (tap && Math.hypot(point.x - tap.x, point.y - tap.y) > (tap.isTouch ? 10 : 4)) {
+    if (tap && isBeyondTap(point)) {
       tap = null;
     }
     if (pointers.size && !tap && !locked) autoFit = false;
-    if (!pointers.size && e.pointerType === "mouse") canvas.style.cursor = handleAt(point, false) ? "grab" : "";
+    if (!pointers.size && e.pointerType === "mouse") {
+      const body = bodyAt(point, false);
+      canvas.style.cursor = handleAt(point, false, Boolean(body)) ? "grab" : body ? "move" : "";
+    }
   };
   const onUp = (e) => {
     pointers.delete(e.pointerId);
@@ -501,8 +562,12 @@ export function createScene(container, { onSelect, onResize, onResizeEnd, onCame
       drag = null;
       controls.enabled = !locked;
       canvas.style.cursor = "";
-      onResizeEnd();
+      onDragEnd();
       return;
+    }
+    if (pendingMove?.id === e.pointerId) {
+      pendingMove = null;
+      controls.enabled = !locked;
     }
     if (tap && e.pointerId === tap.id && e.type === "pointerup") {
       aim(tap);

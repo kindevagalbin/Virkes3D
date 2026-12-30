@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  Store, normalizePart, normalizeProject, extents, partBounds, totalBounds, resizeLength,
+  Store, normalizePart, normalizeProject, extents, partBounds, totalBounds, resizeLength, snapMove,
   parseNumber, formatInput, nextName, loadSaved, STORAGE_KEY,
 } from "../js/model.js";
 import { buildCutlist } from "../js/cutlist.js";
@@ -36,6 +36,16 @@ test("dra i änden: motsatt ände ligger still i alla 64 lägen", () => {
     assert.equal(moved.length, 1, `${rx}/${ry}/${rz}/${end}`);
     assert.equal(Math.abs(moved[0]), 140);
   }
+});
+
+test("flytta: snäpper mot kanter och golv, annars mot steg", () => {
+  const other = board({ x: 100, y: 0, z: 0 }); // x 100–600, y 0–18, z 0–300
+  const part = board({ length: 200, width: 50 });
+  const opts = { step: 5, threshold: 8 };
+  assert.deepEqual(snapMove(part, [other], [604, null, 152], opts), [600, 0, 150]); // vänsterkant mot högerkant
+  assert.deepEqual(snapMove(part, [other], [-97, 21, null], opts), [-100, 18, 0]); // högerkant mot vänsterkant, ovanpå
+  assert.deepEqual(snapMove(part, [], [33, -40, null], opts), [35, 0, 0]); // inte genom golvet
+  assert.deepEqual(snapMove(board({ y: -50 }), [], [0, -40, null], opts), [0, -40, 0]);
 });
 
 test("exempelmöbeln: rätt yttermått, inga delar går in i varandra och ingen svävar", () => {
