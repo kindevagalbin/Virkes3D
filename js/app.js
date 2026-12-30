@@ -1,0 +1,154 @@
+/** Startpunkt: kopplar ihop lager, 3D-vy, paneler och knappar. */
+import { Store, loadSaved, normalizeProject, emptyProject, resizeLength } from "./model.js";
+import { createScene } from "./scene.js";
+import { initUI, isMobile, setDrawer, setTab, toast } from "./ui.js";
+import { exampleProject } from "./example.js";
+import { openPrintView, download, fileName } from "./print.js";
+
+const $ = (selector) => document.querySelector(selector);
+
+let storage = null;
+try { storage = window.localStorage; } catch { /* blockerad av webbläsaren */ }
+
+const store = new Store(loadSaved(storage) ?? emptyProject(), storage);
+initUI(store);
+
+/* ---------- 3D-vy ---------- */
+let scene = null;
+try {
+  scene = createScene($("#viewport"), {
+    onSelect: (id) => store.select(id),
+    onResize: (length, end) => {
+      const { step } = store.project.settings;
+      const snapped = Math.max(step, Math.round(length / step) * step);
+      if (store.selected && snapped !== store.selected.length) {
+        store.update(() => resizeLength(store.selected, snapped, end), false);
+      }
+    },
+    onResizeEnd: () => { store.commit(); store.emit(); },
+    // Så många pixlar av vyn täcks av knapparna (se style.css).
+    getInsets: () => {
+      if (!isMobile.matches) return { top: 64, bottom: 72 };
+      return document.body.dataset.drawer === "tall" ? { top: 56, bottom: 0 } : { top: 104, bottom: 62 };
+    },
+    onCamera: (camera) => {
+      drawAxes(camera);
+      $("#chip-hint").hidden = !scene?.lengthIsEndOn;
+    },
+  });
+  store.subscribe(() => scene.sync(store.project, store.selectedId));
+  scene.sync(store.project, store.selectedId);
+  scene.fit();
+} catch (err) {
+  console.error(err);
+  $("#fatal").hidden = false;
+  $("#fatal").textContent = `3D-vyn kunde inte startas (${err.message}). Kontrollera att WebGL är påslaget i webbläsaren. Mått och kaplista fungerar ändå.`;
+}
+
+/** Axelindikatorn i hörnet följer kamerans vinkel. */
+function drawAxes(camera) {
+  const m = camera.matrixWorldInverse.elements; // kolumn i = världsaxel i sedd från kameran
+  const axes = [["X", "#b93524"], ["Y", "#2f7a33"], ["Z", "#1f5bbd"]]
+    .map(([label, color], i) => ({ label, color, x: m[i * 4] * 25, y: -m[i * 4 + 1] * 25, depth: m[i * 4 + 2] }))
+    .sort((a, b) => a.depth - b.depth);
+  $("#axis-gizmo").innerHTML = axes.map((a) =>
+    `<line x2="${a.x.toFixed(1)}" y2="${a.y.toFixed(1)}" stroke="${a.color}"/>` +
+    `<text x="${(a.x * 1.34).toFixed(1)}" y="${(a.y * 1.34).toFixed(1)}" fill="${a.color}">${a.label}</text>`).join("");
+}
+
+/* ---------- Vyer, dra-läge och kameralås ---------- */
+for (const b of document.querySelectorAll("[data-view]")) {
+  b.addEventListener("click", () => {
+    scene?.setView(b.dataset.view);
+    for (const other of document.querySelectorAll("[data-view]")) other.setAttribute("aria-pressed", String(other === b));
+  });
+}
+const setToggle = (action, on) => {
+  const b = $(`[data-action=${action}]`);
+  b.setAttribute("aria-pressed", String(on));
+  b.querySelector("b").textContent = on ? "På" : "Av";
+};
+// Pekskärm: dra-läget är av från början så att ett finger vrider kameran.
+let dragMode = !window.matchMedia("(pointer: coarse)").matches;
+let locked = false;
+const applyModes = () => {
+  scene?.setDragMode(dragMode);
+  scene?.setLocked(locked);
+  setToggle("drag-mode", dragMode);
+  setToggle("lock", locked);
+};
+applyModes();
+
+/* ---------- Knappar ---------- */
+const add = (type) => () => {
+  store.addPart(type);
+  if (isMobile.matches) setTab("redigera");
+};
+const actions = {
+  undo: () => store.undo(),
+  redo: () => store.redo(),
+  "add-regel": add("regel"),
+  "add-skiva": add("skiva"),
+  duplicate: () => store.duplicateSelected(),
+  remove: () => {
+    const name = store.selected?.name;
+    store.removeSelected();
+    toast(`${name || "Delen"} togs bort. Ångra tar tillbaka den.`);
+  },
+  "edit-selected": () => setTab("redigera"),
+  "drawer-size": () => setDrawer(document.body.dataset.drawer === "tall" ? "half" : "tall"),
+  "drag-mode": () => {
+    dragMode = !dragMode;
+    applyModes();
+    if (dragMode) toast(store.selected ? "Dra i pilarna för att ändra längden." : "Markera en del så visas pilar i ändarna.");
+  },
+  lock: () => { locked = !locked; applyModes(); },
+  fit: () => scene?.fit(),
+  example: () => replaceProject(exampleProject(), "Exempelmöbeln är laddad."),
+  new: () => replaceProject(emptyProject(), "Ny tom ritning."),
+  export: () => {
+    const json = JSON.stringify(store.project, null, 2);
+    download(new Blob([json], { type: "application/json" }), fileName(store.project.name, "json"));
+  },
+  import: () => $("#import-file").click(),
+  print: () => {
+    if (!scene) return toast("Utskriften behöver 3D-vyn, som inte kunde startas.");
+    openPrintView(store.project, scene, toast);
+  },
+};
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-action]");
+  if (b && !b.disabled) actions[b.dataset.action]();
+});
+
+function replaceProject(project, message) {
+  const hadParts = store.project.parts.length > 0;
+  store.replace(project);
+  scene?.fit();
+  toast(hadParts ? `${message} Ångra tar tillbaka den förra ritningen.` : message);
+}
+
+$("#import-file").addEventListener("change", async (e) => {
+  const [file] = e.target.files;
+  e.target.value = ""; // samma fil ska kunna väljas igen
+  if (!file) return;
+  try {
+    replaceProject(normalizeProject(JSON.parse(await file.text())), "Ritningen är importerad.");
+  } catch (err) {
+    toast(err instanceof SyntaxError ? "Filen kunde inte läsas. Välj en JSON-fil som exporterats härifrån." : err.message);
+  }
+});
+
+/* ---------- Kortkommandon ---------- */
+document.addEventListener("keydown", (e) => {
+  if (!$("#print-view").hidden || e.target.closest("input, select, textarea")) return;
+  const mod = e.ctrlKey || e.metaKey;
+  const key = e.key.toLowerCase();
+  if (mod && key === "z") { e.preventDefault(); e.shiftKey ? store.redo() : store.undo(); }
+  else if (mod && key === "y") { e.preventDefault(); store.redo(); }
+  else if (mod && key === "d" && store.selected) { e.preventDefault(); store.duplicateSelected(); }
+  else if ((e.key === "Delete" || e.key === "Backspace") && store.selected) { e.preventDefault(); actions.remove(); }
+  else if (e.key === "Escape") store.select(null);
+});
+
+window.mobelritaren = { store, scene }; // för felsökning och webbläsartester

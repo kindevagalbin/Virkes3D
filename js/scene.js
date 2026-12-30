@@ -1,0 +1,582 @@
+/**
+ * 3D-vyn. 1 enhet i scenen = 1 mm, så inga omräkningar kan ge fel mått.
+ * Ritar bara om när något ändrats (sparar batteri).
+ */
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { extents, lengthAxis, totalBounds, formatNumber } from "./model.js";
+import { finishKey, finishMaterial, finishOf, TEXTURE_MM } from "./finishes.js";
+
+const ACCENT = "#1257b8";
+const INK = "#26343c";
+const BACKGROUND = "#e4e9ea";
+const FOV = 35;
+const END_ON = 0.97; // axeln pekar nästan rakt mot kameran
+
+// Riktning från möbeln mot kameran.
+const VIEWS = {
+  perspektiv: { dir: [0.75, 0.55, 1], ortho: false },
+  framifran: { dir: [0, 0, 1], ortho: true },
+  sida: { dir: [1, 0, 0], ortho: true },
+  ovanifran: { dir: [0, 1, 0.0001], ortho: true }, // pytteliten Z ger "framsidan nedåt"
+};
+
+export function createScene(container, { onSelect, onResize, onResizeEnd, onCamera, getInsets }) {
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  const pixelRatio = () => Math.min(window.devicePixelRatio, 2);
+  renderer.setPixelRatio(pixelRatio());
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.autoUpdate = false; // skuggan räknas bara om när delar ändras
+  const canvas = renderer.domElement;
+  canvas.setAttribute("aria-label", "3D-vy av möbeln");
+  container.prepend(canvas);
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(BACKGROUND);
+
+  /* ---------- Ljus ---------- */
+  scene.add(new THREE.HemisphereLight("#ffffff", "#d6d6d4", 2.4));
+  const sun = new THREE.DirectionalLight("#fffaf2", 1.4);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(1024, 1024);
+  sun.shadow.normalBias = 2;
+  scene.add(sun, sun.target);
+
+  /* ---------- Golv: 100 mm-rutor, tydligare linje varje meter, 10 mm vid inzoomning ---------- */
+  const floor = new THREE.Mesh(
+    new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
+    new THREE.ShadowMaterial({ opacity: 0.16, depthWrite: false }),
+  );
+  floor.receiveShadow = true;
+  floor.position.y = -0.5;
+  scene.add(floor);
+
+  const makeGrid = (size, step, color, opacity) => {
+    const grid = new THREE.GridHelper(size, Math.round(size / step), color, color);
+    Object.assign(grid.material, { transparent: true, opacity, depthWrite: false });
+    grid.position.y = -0.5;
+    return grid;
+  };
+  const fineGrid = makeGrid(1200, 10, "#7f959e", 0.3);
+  scene.add(fineGrid);
+  let floorGrids = [];
+  let floorSize = 0;
+  function sizeFloor(needed) {
+    const size = Math.max(4000, Math.ceil(needed / 2000) * 2000);
+    if (size === floorSize) return;
+    floorSize = size;
+    for (const g of floorGrids) { scene.remove(g); g.dispose(); }
+    floorGrids = [makeGrid(size, 100, "#8ea1a9", 0.55), makeGrid(size, 1000, "#5f757f", 0.7)];
+    scene.add(...floorGrids);
+    floor.scale.set(size, 1, size);
+  }
+  sizeFloor(0);
+
+  // Nollpunkten: korta axlar i origo (X röd, Y grön, Z blå).
+  const origin = new THREE.AxesHelper(150);
+  origin.setColors("#c43d2b", "#3b8a3e", "#2a66c8");
+  scene.add(origin);
+
+  /* ---------- Kameror och kontroller ---------- */
+  const perspective = new THREE.PerspectiveCamera(FOV, 1, 10, 120000);
+  const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 120000);
+  let camera = perspective;
+  let view = "perspektiv";
+  let orthoHalfHeight = 500;
+  let autoFit = true; // tills användaren själv flyttar kameran
+  let width = 1, height = 1;
+
+  const controls = new OrbitControls(camera, canvas);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.12;
+  controls.minDistance = 60;
+  controls.maxDistance = 40000;
+  controls.minZoom = 0.05;
+  controls.maxZoom = 60;
+  controls.addEventListener("change", requestRender);
+
+  let dragMode = true;
+  let locked = false;
+
+  /** Stoppar kamerans efterglidning direkt, utan att bilden hoppar. */
+  function stopGlide() {
+    const position = camera.position.clone(), target = controls.target.clone(), { zoom } = camera;
+    controls.enableDamping = false;
+    controls.update(); // tömmer kvarvarande rörelse
+    controls.enableDamping = true;
+    camera.position.copy(position);
+    controls.target.copy(target);
+    camera.zoom = zoom;
+    camera.updateProjectionMatrix();
+    controls.update();
+  }
+
+  /** Ställer kameran så att hela lådan syns från riktningen dir. */
+  function fitCamera(cam, dir, box, aspect, fillX, fillY) {
+    const d = new THREE.Vector3(...dir).normalize();
+    const right = new THREE.Vector3(0, 1, 0).cross(d).normalize();
+    const up = d.clone().cross(right);
+    const center = box.getCenter(new THREE.Vector3());
+    const tanV = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
+    let dist = 200, halfHeight = 50;
+    for (let i = 0; i < 8; i++) {
+      const c = new THREE.Vector3(
+        i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z,
+      ).sub(center);
+      const x = Math.abs(c.dot(right)), y = Math.abs(c.dot(up)), z = c.dot(d);
+      dist = Math.max(dist, z + y / (tanV * fillY), z + x / (tanV * aspect * fillX));
+      halfHeight = Math.max(halfHeight, y / fillY, x / (fillX * aspect));
+    }
+    if (cam.isPerspectiveCamera) {
+      cam.aspect = aspect;
+    } else {
+      dist = 30000;
+      cam.zoom = 1;
+      setOrthoFrustum(cam, halfHeight, aspect);
+    }
+    cam.position.copy(center).addScaledVector(d, dist);
+    cam.lookAt(center);
+    cam.updateProjectionMatrix();
+    return { center, halfHeight };
+  }
+  function setOrthoFrustum(cam, half, aspect) {
+    cam.top = half; cam.bottom = -half;
+    cam.right = half * aspect; cam.left = -half * aspect;
+  }
+
+  function modelBox() {
+    const b = totalBounds(parts);
+    return b
+      ? new THREE.Box3(new THREE.Vector3(...b.min), new THREE.Vector3(...b.max))
+      : new THREE.Box3(new THREE.Vector3(0, 0, 0), new THREE.Vector3(600, 400, 400));
+  }
+
+  function fit(dir) {
+    // Bibehåll nuvarande vinkel om ingen riktning anges.
+    const direction = dir ?? camera.position.clone().sub(controls.target).toArray();
+    // Knapparna ligger ovanpå vyn: centrera möbeln i den fria ytan mellan dem.
+    const { top, bottom } = getInsets();
+    const free = Math.max(0.3, (height - top - bottom) / height);
+    for (const cam of [perspective, ortho]) cam.setViewOffset(width, height, 0, (bottom - top) / 2, width, height);
+    const { center, halfHeight } = fitCamera(camera, direction, modelBox(), width / height, 0.7, free * 0.8);
+    orthoHalfHeight = halfHeight;
+    controls.target.copy(center);
+    controls.update();
+    autoFit = true;
+    requestRender();
+  }
+
+  function setView(name) {
+    view = name;
+    camera = VIEWS[name].ortho ? ortho : perspective;
+    controls.object = camera;
+    fit(VIEWS[name].dir);
+  }
+
+  /* ---------- Delar ---------- */
+  let parts = [];
+  let selected = null;
+  let showDims = true;
+  const meshes = new Map(); // id → mesh
+
+  /** Låda med ådring längs delens längd, i verklig skala. */
+  function partGeometry(part) {
+    const g = new THREE.BoxGeometry(part.length, part.thickness, part.width);
+    const pos = g.attributes.position, uv = g.attributes.uv, normal = g.attributes.normal;
+    let hash = 0; // olika utsnitt av ådringen per del
+    for (const ch of part.id) hash = (hash * 31 + ch.charCodeAt(0)) % 997;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+      const isEnd = Math.abs(normal.getX(i)) > 0.5;
+      const isFlat = Math.abs(normal.getY(i)) > 0.5;
+      const along = isEnd ? z * 0.4 : x;
+      const across = isFlat ? z : y;
+      uv.setXY(i, along / TEXTURE_MM.along + hash / 997, across / TEXTURE_MM.across + hash / 313);
+    }
+    return g;
+  }
+
+  function sync(project, selectedId) {
+    const countChanged = project.parts.length !== parts.length;
+    parts = project.parts;
+    selected = parts.find((p) => p.id === selectedId) ?? null;
+    showDims = project.settings.showDims;
+
+    const alive = new Set(parts.map((p) => p.id));
+    for (const [id, mesh] of meshes) {
+      if (alive.has(id)) continue;
+      disposePart(mesh);
+      scene.remove(mesh);
+      meshes.delete(id);
+    }
+    for (const part of parts) {
+      let mesh = meshes.get(part.id);
+      if (!mesh) {
+        mesh = new THREE.Mesh();
+        mesh.castShadow = mesh.receiveShadow = true;
+        mesh.userData.id = part.id;
+        mesh.geometry.dispose();
+        mesh.add(new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial()));
+        meshes.set(part.id, mesh);
+        scene.add(mesh);
+      }
+      const shape = `${part.length}|${part.width}|${part.thickness}`;
+      if (mesh.userData.shape !== shape) {
+        mesh.userData.shape = shape;
+        mesh.geometry.dispose();
+        mesh.geometry = partGeometry(part);
+        mesh.children[0].geometry.dispose();
+        mesh.children[0].geometry = new THREE.EdgesGeometry(mesh.geometry);
+      }
+      const e = extents(part);
+      mesh.position.set(part.x + e[0] / 2, part.y + e[1] / 2, part.z + e[2] / 2);
+      mesh.rotation.set(...[part.rx, part.ry, part.rz].map(THREE.MathUtils.degToRad), "XYZ");
+      paint(mesh, finishKey(part, project), part === selected);
+    }
+
+    const box = modelBox();
+    const radius = box.getSize(new THREE.Vector3()).length() / 2;
+    const center = box.getCenter(new THREE.Vector3());
+    sizeFloor(2.5 * Math.max(...[box.min.x, box.max.x, box.min.z, box.max.z].map(Math.abs)));
+    sun.target.position.copy(center);
+    sun.position.copy(center).add(new THREE.Vector3(0.35, 1.25, 0.6).multiplyScalar(radius * 2));
+    const cam = sun.shadow.camera;
+    cam.left = cam.bottom = -radius * 1.3;
+    cam.right = cam.top = radius * 1.3;
+    cam.near = 1;
+    cam.far = radius * 6;
+    cam.updateProjectionMatrix();
+    renderer.shadowMap.needsUpdate = true;
+
+    if (countChanged && autoFit) fit();
+    requestRender();
+  }
+
+  function paint(mesh, finish, isSelected) {
+    mesh.userData.finish = finish;
+    mesh.material = finishMaterial(finish, isSelected);
+    mesh.children[0].material.color.set(isSelected ? ACCENT : finishOf(finish).edge);
+  }
+  function disposePart(mesh) {
+    mesh.geometry.dispose();
+    mesh.children[0].geometry.dispose();
+    mesh.children[0].material.dispose();
+  }
+
+  /* ---------- Draghandtag i båda ändar av markerad del ---------- */
+  const overlayMaterial = (color) => new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true });
+  const handles = [1, -1].map((end) => {
+    const group = new THREE.Group();
+    // Pil som pekar längs +Y; storleken är i bildpunkter och skalas vid ritning.
+    const arrow = (grow, color, order) => {
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.42 + grow, 0.75 + grow * 2.2, 20), overlayMaterial(color));
+      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.15 + grow, 0.15 + grow, 0.5 + grow, 12), overlayMaterial(color));
+      cone.position.y = 0.75;
+      stem.position.y = 0.2;
+      cone.renderOrder = stem.renderOrder = order;
+      group.add(cone, stem);
+    };
+    arrow(0.08, "#ffffff", 20); // vit kontur så att pilen syns mot alla träslag
+    arrow(0, ACCENT, 21);
+    group.visible = false;
+    scene.add(group);
+    return { end, group, base: new THREE.Vector3(), dir: new THREE.Vector3() };
+  });
+  const coarse = window.matchMedia("(pointer: coarse)");
+
+  /** Hur många mm en bildpunkt motsvarar vid en punkt i scenen. */
+  function mmPerPixel(point, cam, pixelHeight) {
+    if (cam.isOrthographicCamera) return (cam.top - cam.bottom) / cam.zoom / pixelHeight;
+    const depth = point.clone().applyMatrix4(cam.matrixWorldInverse).z;
+    return (2 * Math.max(1, -depth) * Math.tan(THREE.MathUtils.degToRad(cam.fov / 2))) / pixelHeight;
+  }
+  /** Riktningen från punkten mot kameran. */
+  const toCamera = (point, cam) =>
+    cam.isOrthographicCamera
+      ? new THREE.Vector3(0, 0, 1).transformDirection(cam.matrixWorld)
+      : cam.position.clone().sub(point).normalize();
+
+  function updateHandles() {
+    const visible = Boolean(selected && dragMode);
+    for (const h of handles) h.group.visible = visible;
+    if (!visible) return;
+    const { axis, sign } = lengthAxis(selected);
+    const e = extents(selected);
+    const center = new THREE.Vector3(selected.x + e[0] / 2, selected.y + e[1] / 2, selected.z + e[2] / 2);
+    for (const h of handles) {
+      h.dir.set(0, 0, 0).setComponent(axis, sign * h.end);
+      h.base.copy(center).addScaledVector(h.dir, selected.length / 2);
+      const mm = mmPerPixel(h.base, camera, height);
+      h.group.position.copy(h.base).addScaledVector(h.dir, 4 * mm);
+      h.group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), h.dir);
+      h.group.scale.setScalar(mm * (coarse.matches ? 40 : 28));
+      h.group.visible = Math.abs(h.dir.dot(toCamera(h.base, camera))) < END_ON;
+      h.group.updateMatrixWorld();
+    }
+  }
+
+  /* ---------- Måttlinjer för hela möbeln ---------- */
+  const dimLines = new THREE.LineSegments(
+    new THREE.BufferGeometry().setAttribute("position", new THREE.BufferAttribute(new Float32Array(18 * 3), 3)),
+    new THREE.LineBasicMaterial({ color: INK }),
+  );
+  dimLines.frustumCulled = false;
+  scene.add(dimLines);
+  const dimLabels = [0, 1, 2].map(() => {
+    const cnv = document.createElement("canvas");
+    cnv.width = 256; cnv.height = 72;
+    const texture = new THREE.CanvasTexture(cnv);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, depthTest: false }));
+    sprite.renderOrder = 10;
+    scene.add(sprite);
+    return { cnv, texture, sprite, text: "" };
+  });
+  function setLabel(label, text) {
+    if (label.text === text) return;
+    label.text = text;
+    const ctx = label.cnv.getContext("2d");
+    ctx.clearRect(0, 0, 256, 72);
+    ctx.font = "600 42px system-ui, sans-serif";
+    const w = Math.min(252, ctx.measureText(text).width + 36);
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.roundRect(128 - w / 2, 4, w, 64, 12);
+    ctx.fill();
+    ctx.fillStyle = INK;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, 128, 38);
+    label.texture.needsUpdate = true;
+  }
+
+  function updateDims(cam, pixelHeight, scale) {
+    const b = showDims ? totalBounds(parts) : null;
+    dimLines.visible = Boolean(b);
+    for (const l of dimLabels) l.sprite.visible = Boolean(b);
+    if (!b) return;
+    const center = new THREE.Vector3(...b.min).add(new THREE.Vector3(...b.max)).multiplyScalar(0.5);
+    const mm = mmPerPixel(center, cam, pixelHeight) * scale;
+    const facing = toCamera(center, cam);
+    const off = 24 * mm;
+    // Rakt från sidan läggs linjerna under möbeln, annars på golvet bredvid.
+    const low = Math.abs(facing.y) < 0.2;
+    const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max;
+    const y = low ? y0 - off : y0;
+    const segments = [
+      { a: [x0, y, low ? z1 : z1 + off], b: [x1, y, low ? z1 : z1 + off], tick: low ? [0, 1, 0] : [0, 0, 1] },
+      { a: [x0 - off, y0, z1], b: [x0 - off, y1, z1], tick: [1, 0, 0] },
+      { a: [low ? x1 : x1 + off, y, z0], b: [low ? x1 : x1 + off, y, z1], tick: low ? [0, 1, 0] : [1, 0, 0] },
+    ];
+    // Från sidan (X mot kameran) måste höjdmåttet förskjutas i djupled i stället.
+    if (Math.abs(facing.x) > 0.9) {
+      segments[1] = { a: [x1, y0, z1 + off], b: [x1, y1, z1 + off], tick: [0, 0, 1] };
+    }
+    const attr = dimLines.geometry.attributes.position;
+    segments.forEach((s, i) => {
+      const endOn = Math.abs(facing.getComponent(i)) > END_ON;
+      const label = dimLabels[i];
+      label.sprite.visible = !endOn;
+      const a = new THREE.Vector3(...s.a), c = new THREE.Vector3(...s.b);
+      const t = new THREE.Vector3(...s.tick).multiplyScalar(6 * mm);
+      const points = endOn ? Array(6).fill(a) : [a, c, a.clone().sub(t), a.clone().add(t), c.clone().sub(t), c.clone().add(t)];
+      points.forEach((p, j) => attr.setXYZ(i * 6 + j, p.x, p.y, p.z));
+      label.sprite.position.copy(a).add(c).multiplyScalar(0.5);
+      const labelMm = mmPerPixel(label.sprite.position, cam, pixelHeight) * scale;
+      label.sprite.scale.set(80 * labelMm, 22.5 * labelMm, 1);
+      setLabel(label, `${formatNumber(b.size[i], 1)} mm`);
+    });
+    attr.needsUpdate = true;
+  }
+
+  /* ---------- Ritning ---------- */
+  let frame = 0;
+  function requestRender() {
+    if (!frame) frame = requestAnimationFrame(render);
+  }
+  function render() {
+    frame = 0;
+    controls.update(); // skickar "change" och begär en ny bild så länge kameran glider
+    camera.updateMatrixWorld();
+    updateHandles();
+    updateDims(camera, height, 1);
+    const mm = mmPerPixel(controls.target, camera, height);
+    fineGrid.visible = mm < 0.8;
+    fineGrid.position.x = Math.round(controls.target.x / 100) * 100;
+    fineGrid.position.z = Math.round(controls.target.z / 100) * 100;
+    renderer.render(scene, camera);
+    onCamera(camera);
+  }
+
+  function resize() {
+    const w = container.clientWidth, h = container.clientHeight;
+    if (!w || !h) return;
+    width = w; height = h;
+    renderer.setPixelRatio(pixelRatio());
+    renderer.setSize(w, h);
+    for (const cam of [perspective, ortho]) cam.clearViewOffset();
+    perspective.aspect = w / h;
+    perspective.updateProjectionMatrix();
+    setOrthoFrustum(ortho, orthoHalfHeight, w / h);
+    ortho.updateProjectionMatrix();
+    if (autoFit) fit();
+    // Rita direkt: storleksändringen tömmer canvasen och skulle annars blinka.
+    cancelAnimationFrame(frame);
+    render();
+  }
+
+  /* ---------- Pekare: markera del och dra i handtag ---------- */
+  const raycaster = new THREE.Raycaster();
+  const pointers = new Set();
+  let tap = null;
+  let drag = null;
+
+  const localPoint = (e) => {
+    const r = canvas.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+  function aim({ x, y }) {
+    raycaster.setFromCamera(new THREE.Vector2((x / width) * 2 - 1, 1 - (y / height) * 2), camera);
+  }
+
+  /** Närmaste handtag inom träffytan. Mäts på skärmen så att ytan alltid är lika stor. */
+  function handleAt(point, isTouch) {
+    let best = null, bestDistance = isTouch ? 34 : 18;
+    for (const h of handles) {
+      if (!h.group.visible) continue;
+      const middle = new THREE.Vector3(0, 0.55, 0).applyMatrix4(h.group.matrixWorld).project(camera);
+      const d = Math.hypot(((middle.x + 1) / 2) * width - point.x, ((1 - middle.y) / 2) * height - point.y);
+      if (d < bestDistance) { best = h; bestDistance = d; }
+    }
+    return best;
+  }
+
+  /** Var längs dragaxeln pekaren är, i mm från startpunkten. */
+  function axisOffset(point, base, dir) {
+    aim(point);
+    const { origin: o, direction } = raycaster.ray;
+    const w = base.clone().sub(o);
+    const b = dir.dot(direction);
+    const denominator = 1 - b * b;
+    return denominator < 1e-4 ? null : (b * direction.dot(w) - dir.dot(w)) / denominator;
+  }
+
+  const onDown = (e) => {
+    pointers.add(e.pointerId);
+    const point = localPoint(e);
+    const isTouch = e.pointerType !== "mouse";
+    // I dra-läge på pekskärm får ett finger inte vrida kameran; två fingrar zoomar som vanligt.
+    controls.enableRotate = !(dragMode && isTouch && selected);
+    tap = pointers.size === 1 && e.button === 0 ? { id: e.pointerId, ...point, isTouch } : null;
+    if (drag || pointers.size > 1 || e.button !== 0) return;
+    const h = handleAt(point, isTouch);
+    if (!h) return;
+    const base = h.base.clone(), dir = h.dir.clone();
+    const offset = axisOffset(point, base, dir);
+    if (offset === null) return;
+    drag = { id: e.pointerId, end: h.end, base, dir, offset, length: selected.length };
+    tap = null;
+    stopGlide();
+    controls.enabled = false;
+    canvas.setPointerCapture(e.pointerId);
+    canvas.style.cursor = "grabbing";
+  };
+  const onMove = (e) => {
+    const point = localPoint(e);
+    if (drag) {
+      if (e.pointerId !== drag.id) return;
+      const offset = axisOffset(point, drag.base, drag.dir);
+      if (offset !== null) onResize(drag.length + offset - drag.offset, drag.end);
+      return;
+    }
+    if (tap && Math.hypot(point.x - tap.x, point.y - tap.y) > (tap.isTouch ? 10 : 4)) {
+      tap = null;
+    }
+    if (pointers.size && !tap && !locked) autoFit = false;
+    if (!pointers.size && e.pointerType === "mouse") canvas.style.cursor = handleAt(point, false) ? "grab" : "";
+  };
+  const onUp = (e) => {
+    pointers.delete(e.pointerId);
+    if (drag && e.pointerId === drag.id) {
+      drag = null;
+      controls.enabled = !locked;
+      canvas.style.cursor = "";
+      onResizeEnd();
+      return;
+    }
+    if (tap && e.pointerId === tap.id && e.type === "pointerup") {
+      aim(tap);
+      const hit = raycaster.intersectObjects([...meshes.values()], false)[0];
+      onSelect(hit ? hit.object.userData.id : null);
+    }
+    tap = null;
+  };
+  // Capture: vi måste hinna före OrbitControls.
+  canvas.addEventListener("pointerdown", onDown, { capture: true });
+  canvas.addEventListener("pointermove", onMove, { capture: true });
+  canvas.addEventListener("pointerup", onUp, { capture: true });
+  canvas.addEventListener("pointercancel", onUp, { capture: true });
+  canvas.addEventListener("wheel", () => { if (!locked) autoFit = false; }, { passive: true });
+  canvas.addEventListener("webglcontextrestored", () => {
+    renderer.shadowMap.needsUpdate = true;
+    requestRender();
+  });
+
+  /* ---------- Stillbild ---------- */
+  /**
+   * Ritar möbeln i valfri upplösning mot vit bakgrund och returnerar en PNG.
+   * viewName null = samma vinkel som användaren ser just nu.
+   */
+  function snapshot(viewName, w, h, textScale = 1) {
+    const v = viewName ? VIEWS[viewName] : null;
+    const dir = v ? v.dir : camera.position.clone().sub(controls.target).toArray();
+    const isOrtho = v ? v.ortho : camera.isOrthographicCamera;
+    const cam = isOrtho
+      ? new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 120000)
+      : new THREE.PerspectiveCamera(FOV, 1, 10, 120000);
+    fitCamera(cam, dir, modelBox(), w / h, 0.88 - 0.2 * textScale, 0.92 - 0.12 * textScale);
+    cam.updateMatrixWorld();
+
+    const hidden = [...(isOrtho ? [floor] : []), origin, fineGrid, ...floorGrids, ...handles.map((x) => x.group)];
+    const before = hidden.map((o) => o.visible);
+    const dimsBefore = showDims;
+    hidden.forEach((o) => (o.visible = false));
+    showDims = true;
+    scene.background.set("#ffffff");
+    const selectedMesh = selected && meshes.get(selected.id);
+    if (selectedMesh) paint(selectedMesh, selectedMesh.userData.finish, false);
+    updateDims(cam, h, (h / 420) * textScale);
+    renderer.setPixelRatio(1);
+    renderer.setSize(w, h, false);
+    renderer.render(scene, cam);
+    const url = canvas.toDataURL("image/png"); // måste ske direkt efter render
+
+    if (selectedMesh) paint(selectedMesh, selectedMesh.userData.finish, true);
+    hidden.forEach((o, i) => (o.visible = before[i]));
+    showDims = dimsBefore;
+    scene.background.set(BACKGROUND);
+    resize();
+    return url;
+  }
+
+  new ResizeObserver(resize).observe(container);
+  resize();
+  setView("perspektiv");
+
+  return {
+    sync, setView, snapshot,
+    fit: () => fit(),
+    get view() { return view; },
+    get lengthIsEndOn() {
+      return Boolean(selected && dragMode && handles.every((h) => !h.group.visible));
+    },
+    setDragMode(on) { dragMode = on; controls.enableRotate = true; requestRender(); },
+    setLocked(on) { locked = on; controls.enabled = !on; if (on) stopGlide(); },
+    /** Skärmposition för handtagen (används av webbläsartesterna). */
+    handlePositions: () =>
+      handles.filter((h) => h.group.visible).map((h) => {
+        const p = new THREE.Vector3(0, 0.55, 0).applyMatrix4(h.group.matrixWorld).project(camera);
+        return { end: h.end, x: ((p.x + 1) / 2) * width, y: ((1 - p.y) / 2) * height };
+      }),
+  };
+}

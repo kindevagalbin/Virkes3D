@@ -1,0 +1,46 @@
+# Möbelritaren
+
+Rita möbler i 3D med verkliga mått i millimeter. Få kaplista, materialåtgång och en utskriftsvänlig ritning. Ren HTML, CSS och JavaScript utan byggsteg. Three.js ligger i `vendor/`, så inget hämtas från andra sidor.
+
+## Kör lokalt
+
+ES-moduler kräver en webbserver (det går inte att dubbelklicka på `index.html`):
+
+```sh
+python3 -m http.server 8080   # öppna http://localhost:8080
+npm test                      # enhetstester, kräver bara Node
+```
+
+## Publicera på GitHub Pages
+
+Skapa ett tomt publikt repo på GitHub och kör i den här mappen:
+
+```sh
+git init -b main
+git add .
+git commit -m "Möbelritaren"
+git remote add origin https://github.com/kindevagalbin/Virkes3D.git
+git push -u origin main
+```
+
+Gå sedan till **Settings → Pages**, välj **Deploy from a branch**, `main` och `/ (root)`, och spara. Adressen blir `https://kindevagalbin.github.io/Virkes3D/`. En egen domän anger du på samma sida under **Custom domain**.
+
+## Så räknas måtten
+
+- X = bredd åt höger, Y = höjd uppåt, Z = djup framåt. En scenenhet är exakt 1 mm.
+- Positionen är delens hörn längst till vänster, längst ned och längst bak efter rotation. Y = 0 är golvet.
+- Löpmeter = summan av längderna plus spill. Skivor = ytan plus spill, delat med skivans yta och avrundat uppåt. Det är en uppskattning, inte en sågplan.
+
+## Filer
+
+| Fil | Innehåll |
+| --- | --- |
+| `js/model.js` | Projektdata, mått och rotation, ångra, autosparning |
+| `js/scene.js` | 3D-vy, kameror, draghandtag, stillbilder |
+| `js/finishes.js` | Ytbehandlingar och trästruktur |
+| `js/cutlist.js`, `js/cutlist-view.js` | Beräkning och tabeller |
+| `js/ui.js`, `js/app.js` | Paneler, formulär och knappar |
+| `js/print.js` | Utskriftsvänlig ritning |
+| `js/example.js` | Exempelmöbeln |
+
+Three.js r188 (MIT, se `vendor/three/LICENSE`) är minifierad med esbuild från npm-paketet.

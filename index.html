@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#26343c">
+  <meta name="description" content="Rita möbler i 3D med exakta mått i millimeter och få kaplista och materialåtgång.">
+  <title>Möbelritaren</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%2326343c'/><path d='M6 9h20v4H6zM8 13h3v12H8zM21 13h3v12h-3zM11 18h10v3H11z' fill='%23e6c795'/></svg>">
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">
+    { "imports": {
+      "three": "./vendor/three/three.module.js",
+      "three/addons/controls/OrbitControls.js": "./vendor/three/OrbitControls.js"
+    } }
+  </script>
+  <script type="module" src="js/app.js"></script>
+</head>
+<body data-tab="delar" data-drawer="half">
+
+<div id="app">
+  <header class="topbar">
+    <input id="project-name" class="project-name" aria-label="Möbelns namn" maxlength="80" autocomplete="off" enterkeyhint="done">
+    <div class="topbar-actions">
+      <button type="button" class="icon-button" data-action="undo" aria-label="Ångra" title="Ångra (Ctrl+Z)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6 4 11l5 5M4 11h10a5 5 0 0 1 0 10h-3"/></svg>
+      </button>
+      <button type="button" class="icon-button" data-action="redo" aria-label="Gör om" title="Gör om (Ctrl+Skift+Z)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6 5 5-5 5M20 11H10a5 5 0 0 0 0 10h3"/></svg>
+      </button>
+      <button type="button" class="desktop-only topbar-print" data-action="print">Utskriftsvänlig ritning</button>
+    </div>
+  </header>
+
+  <main id="viewport" class="viewport">
+    <div class="view-buttons" role="group" aria-label="Vy">
+      <button type="button" data-view="perspektiv" aria-pressed="true">Perspektiv</button>
+      <button type="button" data-view="framifran" aria-pressed="false">Framifrån</button>
+      <button type="button" data-view="sida" aria-pressed="false">Sida</button>
+      <button type="button" data-view="ovanifran" aria-pressed="false">Ovanifrån</button>
+    </div>
+    <div class="tool-buttons">
+      <button type="button" data-action="drag-mode" aria-pressed="true"><span>Dra-läge</span><b></b></button>
+      <button type="button" data-action="lock" aria-pressed="false"><span>Lås kamera</span><b></b></button>
+      <button type="button" data-action="fit">Visa allt</button>
+    </div>
+    <svg id="axis-gizmo" class="axis-gizmo" viewBox="-40 -40 80 80" role="img" aria-label="Axlar: X bredd, Y höjd, Z djup"></svg>
+    <div id="selection-chip" class="selection-chip" hidden>
+      <div><strong id="chip-name"></strong><span id="chip-dims"></span><em id="chip-hint" hidden>Vrid vyn för att dra i längden</em></div>
+      <button type="button" class="mobile-only" data-action="edit-selected">Redigera</button>
+    </div>
+    <div id="empty-state" class="empty-state" hidden>
+      <h1>Rita din möbel i 3D</h1>
+      <p>Alla mått är verkliga millimeter. Börja med ett färdigt nattduksbord eller din första del.</p>
+      <button type="button" class="primary" data-action="example">Ladda exempelmöbel</button>
+      <button type="button" data-action="add-skiva">Lägg till skivmaterial</button>
+      <button type="button" data-action="add-regel">Lägg till regel/virke</button>
+    </div>
+    <p id="fatal" class="fatal" hidden></p>
+  </main>
+
+  <aside class="panel" aria-label="Verktyg">
+    <nav class="tabs" aria-label="Paneler">
+      <button type="button" data-tab="delar">Delar</button>
+      <button type="button" data-tab="redigera" class="mobile-only">Redigera</button>
+      <button type="button" data-tab="kaplista">Kaplista</button>
+      <button type="button" data-tab="mer">Mer</button>
+      <button type="button" class="mobile-only drawer-size" data-action="drawer-size" aria-label="Större panel">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>
+      </button>
+    </nav>
+
+    <div class="panel-body">
+      <section class="pane" data-pane="delar" aria-label="Delar">
+        <div class="button-grid">
+          <button type="button" class="primary" data-action="add-regel">Lägg till regel/virke</button>
+          <button type="button" class="primary" data-action="add-skiva">Lägg till skivmaterial</button>
+          <button type="button" data-action="duplicate">Duplicera</button>
+          <button type="button" class="danger" data-action="remove">Ta bort</button>
+        </div>
+        <ul id="part-list" class="part-list"></ul>
+      </section>
+
+      <section class="pane" data-pane="redigera" aria-label="Redigera del">
+        <p id="edit-empty" class="hint">Markera en del i listan eller i 3D-vyn för att ändra den.</p>
+        <form id="edit-form" hidden autocomplete="off"></form>
+      </section>
+
+      <section class="pane" data-pane="kaplista" aria-label="Kaplista och material">
+        <h2>Kaplista &amp; material</h2>
+        <div id="cutlist"></div>
+        <h3>Beräkning</h3>
+        <div id="cut-settings"></div>
+      </section>
+
+      <section class="pane" data-pane="mer" aria-label="Mer">
+        <h2>Ytbehandling</h2>
+        <div class="segmented" role="radiogroup" aria-label="Använd på">
+          <label><input type="radio" name="finish-target" value="all" checked><span>Hela möbeln</span></label>
+          <label><input type="radio" name="finish-target" value="part"><span>Markerad del</span></label>
+        </div>
+        <div id="finish-swatches" class="swatches"></div>
+
+        <h2>Inställningar</h2>
+        <label class="row" for="step"><span>Steg för dra och +/−</span>
+          <select id="step"><option value="1">1 mm</option><option value="5">5 mm</option><option value="10">10 mm</option><option value="50">50 mm</option></select>
+        </label>
+        <label class="row check"><span>Visa yttermått i 3D-vyn</span><input type="checkbox" id="show-dims"></label>
+
+        <h2>Projekt</h2>
+        <p class="hint">Ritningen sparas automatiskt i den här webbläsaren. Exportera en fil för säkerhetskopia eller för att flytta den.</p>
+        <div class="button-grid">
+          <button type="button" class="primary wide" data-action="print">Utskriftsvänlig ritning</button>
+          <button type="button" data-action="export">Exportera JSON</button>
+          <button type="button" data-action="import">Importera JSON</button>
+          <button type="button" data-action="example">Ladda exempelmöbel</button>
+          <button type="button" data-action="new">Ny tom ritning</button>
+        </div>
+        <input type="file" id="import-file" accept=".json,application/json" hidden>
+      </section>
+    </div>
+  </aside>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<div id="print-view" class="print-view" role="dialog" aria-modal="true" aria-label="Utskriftsvänlig ritning" hidden></div>
+<noscript>Möbelritaren behöver JavaScript.</noscript>
+</body>
+</html>
